@@ -157,6 +157,23 @@ When the hosted backend asks a clarifying question, the run exits `3` and prints
 
 **`LAST30DAYS_META_ADS_COUNTRY`** - optional, default `US`. The Ad Library country the `meta_ads` source queries, as a two-letter code. The endpoint accepts exactly one country per call, so this selects it rather than widening it. There is deliberately no durable env form of the advertiser-page override: a page id belongs to one topic, and env values are inherited by every competitor sub-run in a comparison, which would render one brand's ads as every peer's. Use `--meta-ads-page` per run instead.
 
+### Unbrowse provider (local, optional)
+
+Off by default. A fork-only switch that reads four known sites through a local [Unbrowse](https://github.com/unbrowse-ai/unbrowse) node and keeps the original source as the fallback. Not affiliated with the upstream project. Full setup is in the README section "Run it free with Unbrowse".
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LAST30DAYS_PROVIDER` | unset | `unbrowse` turns the provider on for Reddit, Hacker News, YouTube search, and X. `unbrowse:reddit,youtube` limits it to that list. Any other value leaves the original sources alone. |
+| `LAST30DAYS_UNBROWSE_SOURCES` | unset | Comma list (`reddit`, `hackernews`, `youtube`, `x`). When set, it wins over `LAST30DAYS_PROVIDER` and ignores names Unbrowse cannot serve. |
+| `LAST30DAYS_UNBROWSE_FALLBACK` | on | `0`, `false`, `no`, or `off` stops the original source from running when Unbrowse returns nothing. Otherwise a miss uses the existing path, including a paid key you already configured. |
+| `UNBROWSE_URL` | `http://127.0.0.1:7788` | Loopback `http://` base URL of the node. Anything else is refused. |
+| `UNBROWSE_NODE` | unset | The node's own name for the same URL, used when `UNBROWSE_URL` is unset. |
+| `UNBROWSE_AGENT_TOKEN` | unset | Agent token from `unbrowse agent token`. The engine signs each request with it and does not send the token. A default node rejects unsigned calls. |
+
+`LAST30DAYS_X_BACKEND` still pins one X backend and, when set to a known backend, does not insert Unbrowse in front of it.
+
+The engine calls `POST /v1/do` with the site's own results URL (the query is in that URL), `fields` `["*"]`, `browser` `if_present`, and `budget_usdc` `0`. TikTok, Instagram, Threads, Pinterest, LinkedIn, Telegram, web search, and Amazon are unchanged.
+
 ### Local corpus (your files)
 
 Register persistent directories with `LAST30DAYS_CORPUS_DIRS`. Separate paths with `:` on macOS/Linux (the platform path separator is `;` on Windows):

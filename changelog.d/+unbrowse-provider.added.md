@@ -1,0 +1,1 @@
+Optional Unbrowse provider for Reddit, Hacker News, YouTube search, and X. It is off unless `LAST30DAYS_PROVIDER=unbrowse` (or `LAST30DAYS_UNBROWSE_SOURCES`) is set, and the original source remains the fallback.

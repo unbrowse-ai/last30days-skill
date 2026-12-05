@@ -44,6 +44,7 @@ ALL_KEYS=(
   BRIGHTDATA_API_KEY
   X_BEARER_TOKEN
   DEEPLINE_API_KEY
+  UNBROWSE_AGENT_TOKEN
 )
 
 if [[ "${OSTYPE:-}" != darwin* ]]; then
