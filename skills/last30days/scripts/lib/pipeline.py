@@ -92,6 +92,7 @@ from . import (
     topic_shape,
     truthsocial,
     trustpilot,
+    unbrowse,
     v2ex,
     x_api,
     x_envelope,
@@ -904,7 +905,7 @@ def available_sources(
                 x_pending = env.x_pending_browser_auth(config, local_only=local_only)
             if x_pending and health.probe_dependency("node").status == health.OK:
                 available.append("x")
-        if has_ytdlp or env.is_youtube_sc_available(config):
+        if has_ytdlp or env.is_youtube_sc_available(config) or unbrowse.enabled(config, "youtube"):
             available.append("youtube")
     available.extend(["hackernews", "polymarket"])
     # StockTwits is gated to ticker/crypto topics only (flag set in run()).
@@ -7573,6 +7574,10 @@ def _fetch_x_backend(backend, query, from_date, to_date, depth, config, warnings
     elif backend == "xapi":
         result = x_api.search_x(config.get("X_BEARER_TOKEN") or "", query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel)
         items = result.get("items", []) if isinstance(result, dict) else []
+    elif backend == "unbrowse":
+        attempt = unbrowse.search_x(query, from_date, to_date, depth=depth, config=config)
+        items = attempt.items
+        result = {"items": items, "error": attempt.error}
     else:
         return [], f"unknown X backend: {backend}"
     warning = result.get("warning") if isinstance(result, dict) else None
@@ -8142,8 +8147,29 @@ def _fetch_youtube_stream_live(
         if env.is_youtube_sc_available(config) else None
     )
     entity_count = _comparison_entity_count(config)
+    # Unbrowse, when switched on, reads the YouTube results page. A hit skips
+    # yt-dlp search. Transcripts and comments still use yt-dlp or
+    # ScrapeCreators afterwards. A miss falls through unless fallback is off.
+    unbrowse_items: list[dict] | None = None
+    if unbrowse.enabled(config, "youtube"):
+        attempt = unbrowse.search_youtube(
+            yt_query, from_date, to_date, depth=depth, config=config,
+        )
+        if attempt.items:
+            unbrowse_items = attempt.items
+        elif not unbrowse.fallback_enabled(config):
+            if attempt.error:
+                return [], _outcome_artifact(health.ERROR, attempt.error)
+            return [], {}
+        else:
+            sys.stderr.write(
+                f"[YouTube] Unbrowse could not serve ({attempt.error or 'no videos'}), "
+                "using the existing YouTube path\n"
+            )
     # Try yt-dlp first; the SC transcript fallback covers per-video failures.
-    if has_ytdlp:
+    if unbrowse_items is not None:
+        result = {"items": unbrowse_items}
+    elif has_ytdlp:
         try:
             result = youtube_yt.search_and_transcribe(
                 yt_query, from_date, to_date, depth=depth, token=sc_token,
@@ -8166,7 +8192,10 @@ def _fetch_youtube_stream_live(
     thin_detail: str | None = None
     thin_error = False
     thin_retryable = False
-    if (not free_items or backfill_thin) and sc_token and not run_over:
+    allow_sc_backfill = bool(sc_token) and not run_over
+    if unbrowse_items is not None and not unbrowse.fallback_enabled(config):
+        allow_sc_backfill = False
+    if (not free_items or backfill_thin) and allow_sc_backfill:
         backfill_scope = (
             http.capture_failures() if free_items else contextlib.nullcontext([])
         )
@@ -8341,6 +8370,20 @@ def _retrieve_stream_impl(
         # Use raw_topic so expand_reddit_queries() generates diverse variants
         # from the original user topic, not the planner's narrowed search_query.
         reddit_query = raw_topic or subquery.search_query
+        if unbrowse.enabled(config, "reddit"):
+            attempt = unbrowse.search_reddit(
+                reddit_query, from_date, to_date, depth=depth, config=config,
+            )
+            if attempt.items:
+                return attempt.items, {"_source_outcome_detail": "Reddit via Unbrowse"}
+            if not unbrowse.fallback_enabled(config):
+                if attempt.error:
+                    return [], _outcome_artifact(health.ERROR, attempt.error)
+                return [], {}
+            sys.stderr.write(
+                f"[Reddit] Unbrowse could not serve ({attempt.error or 'no posts'}), "
+                "using the existing Reddit path\n"
+            )
         dedicated_subreddits = config.get("_dedicated_subreddits") or None
         has_sc_key = bool(config.get("SCRAPECREATORS_API_KEY"))
         research_deadline = config.get("_research_deadline")
@@ -9140,6 +9183,21 @@ def _retrieve_stream_impl(
         )
         return items, _result_outcome_artifact(source, result)
     if source == "hackernews":
+        if unbrowse.enabled(config, "hackernews"):
+            attempt = unbrowse.search_hackernews(
+                subquery.search_query, from_date, to_date, depth=depth, config=config,
+            )
+            if attempt.items:
+                items = hackernews.enrich_top_stories(attempt.items, depth=depth)
+                return items, {"_source_outcome_detail": "Hacker News via Unbrowse"}
+            if not unbrowse.fallback_enabled(config):
+                if attempt.error:
+                    return [], _outcome_artifact(health.ERROR, attempt.error)
+                return [], {}
+            sys.stderr.write(
+                f"[HN] Unbrowse could not serve ({attempt.error or 'no stories'}), "
+                "using Algolia\n"
+            )
         result = hackernews.search_hackernews(subquery.search_query, from_date, to_date, depth=depth)
         items = hackernews.parse_hackernews_response(result, query=subquery.search_query)
         # Attach top-level comments to the highest-point stories (bounded by

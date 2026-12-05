@@ -43,6 +43,47 @@ npx skills add mvanhorn/last30days-skill -g
 
 开箱即用。Reddit、Hacker News、Polymarket 和 GitHub 无需配置即可搜索，当主题是一家公司时，专利申请和招聘页面也一样。首次运行时，配置向导会在 30 秒内帮你解锁 X、YouTube、TikTok、arXiv、Techmeme 等更多来源。
 
+## 用 Unbrowse 免费运行
+
+本仓库是 [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)（MIT）的分支。与原作者无关联，也未获其认可。此分支增加了一个可选的 [Unbrowse](https://github.com/unbrowse-ai/unbrowse) 提供方。
+
+Unbrowse 是本地节点。它学习一次站点自己的 JSON 路由，之后用 HTTP 重放，不再打开浏览器。默认关闭。原来的数据源保留：Unbrowse 关闭时，或它无法完成请求且回退开启（默认）时，仍走原来的路径。
+
+### Setup
+
+Requires Node 20.3+.
+
+```bash
+npm install -g unbrowse
+unbrowse start
+```
+
+```bash
+export UNBROWSE_URL=http://127.0.0.1:7788
+export UNBROWSE_AGENT_TOKEN="$(unbrowse agent token)"
+export LAST30DAYS_PROVIDER=unbrowse
+```
+
+`UNBROWSE_NODE` is the node's own name for the same URL. `LAST30DAYS_UNBROWSE_SOURCES=reddit,youtube` limits the switch to those sources. `LAST30DAYS_UNBROWSE_FALLBACK=0` stops the original source from running when Unbrowse returns nothing.
+
+```bash
+unbrowse do "Find recent Reddit posts for rust" --url "https://www.reddit.com/search.json?q=rust&sort=new&t=month&type=link"
+unbrowse do "Find recent Hacker News stories for rust" --url "https://hn.algolia.com/api/v1/search?query=rust&tags=story"
+unbrowse do "Find recent YouTube videos for rust" --url "https://www.youtube.com/results?search_query=rust"
+unbrowse do "Find recent posts on X for rust" --url "https://x.com/search?q=rust&src=typed_query&f=live"
+```
+
+The engine sends `POST /v1/do` with that page URL, `fields` set to `["*"]`, `browser` set to `if_present`, and `budget_usdc` set to `0`.
+
+| Source | With Unbrowse on | What still uses the original path |
+|---|---|---|
+| Reddit | Public search listing (`www.reddit.com/search.json`) | Comment bodies stay on the free public Reddit path, which runs only as the fallback. ScrapeCreators remains the paid backfill when fallback is on. |
+| Hacker News | Public Algolia search, replayed by the node | Comment text still uses the free Algolia and Firebase item APIs. No key either way. |
+| YouTube | Search results from the YouTube results page | Transcripts and comments still use `yt-dlp` or `SCRAPECREATORS_API_KEY` when those are available. A thin result still uses the ScrapeCreators search backfill when fallback is on and that key is set. |
+| X | Public search on x.com | Often login-walled. With fallback on, Bird cookies, `XAI_API_KEY`, `X_BEARER_TOKEN`, xurl, or `XQUIK_API_KEY` still run when Unbrowse returns nothing. An explicit `LAST30DAYS_X_BACKEND` pin keeps that backend. |
+
+TikTok, Instagram, Threads, Pinterest, LinkedIn, and Telegram stay on ScrapeCreators, or on the existing keyless `yt-dlp` lane where that lane already exists. Web search stays on the keyless ladder and, when you set them, Brave, Serper, Exa, Parallel, or Perplexity. Amazon stays on Bright Data.
+
 ---
 
 Reddit 的赞同票、X 的点赞、YouTube 的完整字幕、TikTok 的互动数据，以及由真金白银和内幕信息支撑的 Polymarket 概率——每天都有数百万人用注意力和钱包投票。`/last30days` 会并行搜索这些平台，按照真实用户的参与度评分，再由 AI 智能体裁判综合成一份简报。

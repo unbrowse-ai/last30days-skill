@@ -40,6 +40,47 @@ Outras formas de instalar (claude.ai web, OpenClaw, manual) estão na seção [I
 
 Configuração zero. Reddit, HN, Polymarket e GitHub funcionam de imediato, e os pedidos de patente e as páginas de carreiras também, quando o seu tópico é uma empresa. Rode uma vez e o assistente de configuração libera X, YouTube, TikTok, arXiv, Techmeme e mais em 30 segundos.
 
+## Rodar de graça com Unbrowse
+
+Fork de [mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill) (MIT). Sem afiliação e sem endosso dos autores originais. Este fork adiciona um provedor opcional de [Unbrowse](https://github.com/unbrowse-ai/unbrowse).
+
+Unbrowse é um nó local. Ele aprende uma vez a rota JSON do site e a repete por HTTP, sem navegador depois disso. Fica desligado até você ativar. A fonte original continua e roda quando o Unbrowse está desligado, ou quando ele não consegue atender e o fallback está ligado (o padrão).
+
+### Setup
+
+Requires Node 20.3+.
+
+```bash
+npm install -g unbrowse
+unbrowse start
+```
+
+```bash
+export UNBROWSE_URL=http://127.0.0.1:7788
+export UNBROWSE_AGENT_TOKEN="$(unbrowse agent token)"
+export LAST30DAYS_PROVIDER=unbrowse
+```
+
+`UNBROWSE_NODE` is the node's own name for the same URL. `LAST30DAYS_UNBROWSE_SOURCES=reddit,youtube` limits the switch to those sources. `LAST30DAYS_UNBROWSE_FALLBACK=0` stops the original source from running when Unbrowse returns nothing.
+
+```bash
+unbrowse do "Find recent Reddit posts for rust" --url "https://www.reddit.com/search.json?q=rust&sort=new&t=month&type=link"
+unbrowse do "Find recent Hacker News stories for rust" --url "https://hn.algolia.com/api/v1/search?query=rust&tags=story"
+unbrowse do "Find recent YouTube videos for rust" --url "https://www.youtube.com/results?search_query=rust"
+unbrowse do "Find recent posts on X for rust" --url "https://x.com/search?q=rust&src=typed_query&f=live"
+```
+
+The engine sends `POST /v1/do` with that page URL, `fields` set to `["*"]`, `browser` set to `if_present`, and `budget_usdc` set to `0`.
+
+| Source | With Unbrowse on | What still uses the original path |
+|---|---|---|
+| Reddit | Public search listing (`www.reddit.com/search.json`) | Comment bodies stay on the free public Reddit path, which runs only as the fallback. ScrapeCreators remains the paid backfill when fallback is on. |
+| Hacker News | Public Algolia search, replayed by the node | Comment text still uses the free Algolia and Firebase item APIs. No key either way. |
+| YouTube | Search results from the YouTube results page | Transcripts and comments still use `yt-dlp` or `SCRAPECREATORS_API_KEY` when those are available. A thin result still uses the ScrapeCreators search backfill when fallback is on and that key is set. |
+| X | Public search on x.com | Often login-walled. With fallback on, Bird cookies, `XAI_API_KEY`, `X_BEARER_TOKEN`, xurl, or `XQUIK_API_KEY` still run when Unbrowse returns nothing. An explicit `LAST30DAYS_X_BACKEND` pin keeps that backend. |
+
+TikTok, Instagram, Threads, Pinterest, LinkedIn, and Telegram stay on ScrapeCreators, or on the existing keyless `yt-dlp` lane where that lane already exists. Web search stays on the keyless ladder and, when you set them, Brave, Serper, Exa, Parallel, or Perplexity. Amazon stays on Bright Data.
+
 ---
 
 Os votos positivos do Reddit. As curtidas do X. As transcrições do YouTube. O engajamento no TikTok. As probabilidades do Polymarket, lastreadas em dinheiro de verdade e em informação privilegiada. São milhões de pessoas votando todo dia com a atenção e com o bolso. O /last30days busca tudo isso em paralelo, pontua pelo que as pessoas realmente engajam e um agente de IA atua como juiz para sintetizar tudo em um único briefing.

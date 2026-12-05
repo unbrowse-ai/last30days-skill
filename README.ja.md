@@ -40,6 +40,47 @@ npx skills add mvanhorn/last30days-skill -g
 
 設定は不要です。Reddit、HN、Polymarket、GitHub はすぐに使えます。トピックが企業なら、特許出願と採用ページも同様です。一度実行すれば、セットアップウィザードが30秒で X、YouTube、TikTok、arXiv、Techmeme などを有効にします。
 
+## Unbrowse で無料実行
+
+[mvanhorn/last30days-skill](https://github.com/mvanhorn/last30days-skill)（MIT）のフォークです。原作者による提携や推奨ではありません。このフォークは任意の [Unbrowse](https://github.com/unbrowse-ai/unbrowse) プロバイダを追加します。
+
+Unbrowse はローカルノードです。サイト自身の JSON ルートを一度学習し、その後はブラウザなしの HTTP で再生します。明示的に有効にするまでオフです。元のソースはそのまま残り、Unbrowse がオフのとき、または応答できずフォールバックがオン（既定）のときに使われます。
+
+### Setup
+
+Requires Node 20.3+.
+
+```bash
+npm install -g unbrowse
+unbrowse start
+```
+
+```bash
+export UNBROWSE_URL=http://127.0.0.1:7788
+export UNBROWSE_AGENT_TOKEN="$(unbrowse agent token)"
+export LAST30DAYS_PROVIDER=unbrowse
+```
+
+`UNBROWSE_NODE` is the node's own name for the same URL. `LAST30DAYS_UNBROWSE_SOURCES=reddit,youtube` limits the switch to those sources. `LAST30DAYS_UNBROWSE_FALLBACK=0` stops the original source from running when Unbrowse returns nothing.
+
+```bash
+unbrowse do "Find recent Reddit posts for rust" --url "https://www.reddit.com/search.json?q=rust&sort=new&t=month&type=link"
+unbrowse do "Find recent Hacker News stories for rust" --url "https://hn.algolia.com/api/v1/search?query=rust&tags=story"
+unbrowse do "Find recent YouTube videos for rust" --url "https://www.youtube.com/results?search_query=rust"
+unbrowse do "Find recent posts on X for rust" --url "https://x.com/search?q=rust&src=typed_query&f=live"
+```
+
+The engine sends `POST /v1/do` with that page URL, `fields` set to `["*"]`, `browser` set to `if_present`, and `budget_usdc` set to `0`.
+
+| Source | With Unbrowse on | What still uses the original path |
+|---|---|---|
+| Reddit | Public search listing (`www.reddit.com/search.json`) | Comment bodies stay on the free public Reddit path, which runs only as the fallback. ScrapeCreators remains the paid backfill when fallback is on. |
+| Hacker News | Public Algolia search, replayed by the node | Comment text still uses the free Algolia and Firebase item APIs. No key either way. |
+| YouTube | Search results from the YouTube results page | Transcripts and comments still use `yt-dlp` or `SCRAPECREATORS_API_KEY` when those are available. A thin result still uses the ScrapeCreators search backfill when fallback is on and that key is set. |
+| X | Public search on x.com | Often login-walled. With fallback on, Bird cookies, `XAI_API_KEY`, `X_BEARER_TOKEN`, xurl, or `XQUIK_API_KEY` still run when Unbrowse returns nothing. An explicit `LAST30DAYS_X_BACKEND` pin keeps that backend. |
+
+TikTok, Instagram, Threads, Pinterest, LinkedIn, and Telegram stay on ScrapeCreators, or on the existing keyless `yt-dlp` lane where that lane already exists. Web search stays on the keyless ladder and, when you set them, Brave, Serper, Exa, Parallel, or Perplexity. Amazon stays on Bright Data.
+
 ---
 
 Reddit のアップボート。X のいいね。YouTube の文字起こし。TikTok のエンゲージメント。実際のお金とインサイダー情報に裏打ちされた Polymarket のオッズ。つまり、毎日何百万人もの人が自分の注意と財布で投票しているということです。/last30days はそのすべてを並行して検索し、実際に人々が反応したかどうかでスコアを付け、AIエージェントが判定役となって1本のブリーフにまとめます。

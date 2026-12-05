@@ -76,7 +76,7 @@ KEYCHAIN_KEYS = (
     "TRUTHSOCIAL_TOKEN", "BRAVE_API_KEY", "EXA_API_KEY", "SERPER_API_KEY",
     "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "PARALLEL_API_KEY", "XQUIK_API_KEY",
     "XIAOHONGSHU_API_BASE", "GITHUB_TOKEN", "BRIGHTDATA_API_KEY",
-    "X_BEARER_TOKEN", "DEEPLINE_API_KEY",
+    "X_BEARER_TOKEN", "DEEPLINE_API_KEY", "UNBROWSE_AGENT_TOKEN",
 )
 
 # pass(1) integration: Linux/Unix analog of the Keychain source. Each key in
@@ -763,6 +763,15 @@ def get_config(policy: ConfigLoadPolicy | None = None) -> dict[str, Any]:
         ('LAST30DAYS_X_BUDGET_SECONDS', None),
         ('LAST30DAYS_REDDIT_BACKEND', None),
         ('LAST30DAYS_YOUTUBE_BACKEND', None),
+        # Opt-in local Unbrowse node. Off unless LAST30DAYS_PROVIDER=unbrowse
+        # or LAST30DAYS_UNBROWSE_SOURCES names a source. UNBROWSE_NODE is the
+        # node's own name for the same base URL.
+        ('UNBROWSE_URL', None),
+        ('UNBROWSE_NODE', None),
+        ('UNBROWSE_AGENT_TOKEN', None),
+        ('LAST30DAYS_PROVIDER', None),
+        ('LAST30DAYS_UNBROWSE_SOURCES', None),
+        ('LAST30DAYS_UNBROWSE_FALLBACK', None),
         # Jobs lane: skip a job listing its site's robots.txt disallows.
         # job_boards.robots reads os.environ, so .env values are exported below.
         ('LAST30DAYS_JOBS_RESPECT_ROBOTS', None),
@@ -2189,7 +2198,25 @@ def x_backend_chain(config: dict[str, Any], local_only: bool = False) -> list[st
 
     if 'bird' in chain:
         _inject_bird_credentials(config)
-    return chain
+    return _prepend_unbrowse_x(config, chain)
+
+
+def _prepend_unbrowse_x(config: dict[str, Any], chain: list[str]) -> list[str]:
+    """Put Unbrowse first on the X chain when the provider switch is on.
+
+    An explicit ``LAST30DAYS_X_BACKEND`` pin of a known backend is left
+    alone. Fallback off replaces the chain with Unbrowse only. Fallback on
+    (the default) keeps every backend the user already had, after Unbrowse.
+    """
+    from . import unbrowse
+
+    if not unbrowse.enabled(config, "x"):
+        return chain
+    if x_backend_pin(config) in _X_BACKEND_KNOWN:
+        return chain
+    if not unbrowse.fallback_enabled(config):
+        return ["unbrowse"]
+    return ["unbrowse", *[backend for backend in chain if backend != "unbrowse"]]
 
 
 def get_x_source(config: dict[str, Any], local_only: bool = False) -> str | None:
@@ -2795,6 +2822,9 @@ def get_x_source_status(config: dict[str, Any], probe: bool = False) -> dict[str
         source = pin if usable.get(pin) else None
     else:
         source = next((b for b in policy.auto_chain if usable.get(b)), None)
+        from . import unbrowse
+        if unbrowse.enabled(config, "x"):
+            source = "unbrowse"
 
     return {
         "source": source,
