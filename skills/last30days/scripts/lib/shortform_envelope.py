@@ -3,8 +3,8 @@
 A host with its own web search collects TikTok and Instagram post URLs (and
 TikTok creator profile URLs) during its pre-research search and writes them
 to a ``.json`` file. The engine reads only each entry's URL. Post URLs go
-through the keyless short-form lane (``shortform_oss``): the id-date filter
-drops stale posts before any fetch, yt-dlp hydrates the rest logged out, and
+through the keyless short-form lane (``unbrowse_client``): the id-date filter
+drops stale posts before any fetch, unbrowse hydrates the rest logged out, and
 the window and the topic bar drop what does not belong. TikTok creator
 profiles become leads for creator expansion. A caption, count or date the
 host wrote is never used.

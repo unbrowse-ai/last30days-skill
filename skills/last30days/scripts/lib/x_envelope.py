@@ -53,7 +53,27 @@ from typing import Any
 from . import env, health, log, schema
 from .relevance import token_overlap_relevance as _compute_relevance
 from .query import leading_mentions
-from .x_api import _clean_handle, _decode_snowflake, _looks_generated, is_own_post
+_X_EPOCH_MS = 1288834974657
+
+def _clean_handle(value: Any) -> str:
+    s = str(value or "").strip().lstrip("@")
+    return s if re.fullmatch(r"[A-Za-z0-9_]{1,30}", s) else ""
+
+def _decode_snowflake(post_id: str) -> str | None:
+    if not isinstance(post_id, str) or not post_id.isdigit():
+        return None
+    try:
+        ms = (int(post_id) >> 22) + _X_EPOCH_MS
+        return datetime.fromtimestamp(ms / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d")
+    except Exception:
+        return None
+
+def _looks_generated(ids: list[str]) -> bool:
+    return bool(ids) and all(len(str(i)) < 10 and str(i).isdigit() for i in ids)
+
+def is_own_post(url: str, handle: str) -> bool:
+    h = _clean_handle(handle).lower()
+    return bool(h) and f"/{h}/status/" in str(url or "").lower()
 
 SCHEMA = "last30days-x-posts/1"
 ID_PREFIX = "XHOST"

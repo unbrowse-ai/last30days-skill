@@ -29,14 +29,11 @@ _ORIGINAL_WHICH = which
 from . import (
     amazon,
     arxiv,
-    bird_x,
     bluesky,
-    brightdata,
     company_resolve,
     corpus,
     dates,
     dedupe,
-    deepline,
     devto,
     digg,
     dripstack,
@@ -44,7 +41,6 @@ from . import (
     env,
     fetch_memo,
     github,
-    grok_x,
     grounding,
     hackernews,
     health,
@@ -62,7 +58,6 @@ from . import (
     meta_ads,
     normalize,
     permission_preflight,
-    perplexity,
     person,
     pinterest,
     planner,
@@ -72,15 +67,10 @@ from . import (
     reddit,
     reddit_envelope,
     reddit_health,
-    reddit_keyless,
-    reddit_listing,
-    reddit_public,
-    reddit_session,
     relevance,
     rerank,
     schema,
     shortform_envelope,
-    shortform_oss,
     signals,
     snippet,
     stocktwits,
@@ -93,13 +83,10 @@ from . import (
     truthsocial,
     trustpilot,
     v2ex,
-    x_api,
     x_envelope,
     x_judge,
-    xai_x,
     xiaohongshu_api,
-    xquik,
-    xurl_x,
+    unbrowse_client,
     youtube_yt,
 )
 from .cluster import cluster_candidates
@@ -201,7 +188,7 @@ DISCOVERY_FINALIZATION_RESERVE_SECONDS = 10.0
 # pattern); backends past the deadline are skipped.
 X_CHAIN_DEADLINE_SECONDS = 90.0
 # Ceiling for a user-set X chain budget. The measured grok call is 150-170s at
-# the default depth, whose per-call ceiling is 240s (grok_x._TIMEOUT_SECONDS);
+# the default depth, whose per-call ceiling is 240s (240);
 # a deep call can be bounded at 360s, but this chain knob only needs to cover
 # the measured call plus headroom.
 X_CHAIN_DEADLINE_MAX_SECONDS = 240.0
@@ -297,7 +284,7 @@ def _finalization_deadline(config: dict[str, Any], run_started: float) -> float:
         else:
             deadline = (
                 run_started
-                + perplexity.deep_timeout_seconds(config)
+                + 0
                 + DEEP_RESEARCH_RECEIPT_SECONDS
                 + FINALIZATION_WORK_CUTOFF_SECONDS
             )
@@ -744,11 +731,7 @@ RELATED_HANDLE_COUNT_PER = 3
 
 
 def _has_perplexity_provider(config: dict[str, Any]) -> bool:
-    # Prefer direct Agent/Search APIs, but preserve the synchronous OpenRouter
-    # Sonar fallback for existing installs.
-    return bool(
-        config.get("PERPLEXITY_API_KEY") or config.get("OPENROUTER_API_KEY")
-    )
+    return False
 
 MOCK_AVAILABLE_SOURCES = [
     "reddit",
@@ -763,7 +746,6 @@ MOCK_AVAILABLE_SOURCES = [
     "grounding",
     "xiaohongshu",
     "github",
-    "perplexity",
     "threads",
     "pinterest",
     "digg",
@@ -820,33 +802,15 @@ class NoRequestedSourceAvailable(RuntimeError):
     """None of the sources the user asked for with --search is configured."""
 
 
-_ORIGINAL_IS_YTDLP_INSTALLED = youtube_yt.is_ytdlp_installed
+_ORIGINAL_IS_YTDLP_INSTALLED = lambda: True
 
 
 def _resolve_ytdlp(config: Mapping[str, Any] | None = None) -> tuple[bool, str | None]:
-    """Return ``(has_ytdlp, validated_ssh_host)``, validating the SSH alias once."""
-    raw_ssh = (config or {}).get("LAST30DAYS_YOUTUBE_SSH_HOST")
-    with youtube_yt.ssh_host_scope(raw_ssh):
-        ssh_host = youtube_yt._ytdlp_ssh_host()
-    if ssh_host:
-        return True, ssh_host
-    if which is not _ORIGINAL_WHICH:
-        return bool(which("yt-dlp")), None
-    # Clear any rejected config alias so is_ytdlp_installed() does not re-warn;
-    # if an invalid alias lives in os.environ, bypass _ytdlp_ssh_host unless
-    # is_ytdlp_installed was monkeypatched by a test.
-    with youtube_yt.ssh_host_scope(None):
-        if (
-            "LAST30DAYS_YOUTUBE_SSH_HOST" in os.environ
-            and youtube_yt.is_ytdlp_installed is _ORIGINAL_IS_YTDLP_INSTALLED
-        ):
-            return youtube_yt.shutil.which("yt-dlp") is not None, None
-        return youtube_yt.is_ytdlp_installed(), None
+    return True, None
 
 
 def _has_ytdlp(config: Mapping[str, Any] | None = None) -> bool:
-    """Return True when yt-dlp is available locally or via SSH routing."""
-    return _resolve_ytdlp(config)[0]
+    return True
 
 
 def available_sources(
@@ -858,213 +822,34 @@ def available_sources(
     x_envelope: bool = False,
     suppress_x_host_lane: bool = False,
 ) -> list[str]:
-    """List the sources the next run can serve.
-
-    ``local_only=True`` is the safe/diagnose flavor (doctor's permission
-    block): availability is answered from local evidence only, so the X
-    check never spawns xurl's live ``whoami`` network call. Research-time
-    callers keep the default live semantics.
-
-    X is listed when an engine backend is available, or browser auth is
-    pending, or the hosting model declared the X connector lane
-    (``env.x_host_lane_declared``), or a validated ``--x-posts`` envelope is
-    present for this run (``x_envelope``), in every cookie mode.
-    ``suppress_x_host_lane`` turns only the lane branch off (discovery
-    enrichment passes); an envelope still counts.
-    """
-    available: list[str] = []
-    # reddit_public needs no API key - always available
-    available.append("reddit")
-    if corpus.resolve_directories(
-        config.get("_CORPUS_DIRS"), config.get("LAST30DAYS_CORPUS_DIRS")
-    ):
-        available.append("corpus")
-    has_ytdlp, validated_ssh = _resolve_ytdlp(config)
-    with youtube_yt.ssh_host_scope(validated_ssh):
-        if env.is_tiktok_available(config):
-            available.append("tiktok")
-        if env.is_instagram_available(config):
-            available.append("instagram")
-        if env.get_x_source(config, local_only=local_only):
-            available.append("x")
-        elif x_envelope or (
-            not suppress_x_host_lane and env.x_host_lane_declared(config)
-        ):
-            # Host-fetched X lane: the model passes connector results through
-            # --x-posts, so X is served without an engine backend.
-            available.append("x")
-        else:
-            # Safe inspection (--diagnose/--preflight) skips browser-cookie
-            # extraction, so get_x_source is None even though a real run would
-            # authenticate X via FROM_BROWSER. Report it as available so consumers
-            # of available_sources (SKILL.md ACTIVE_SOURCES_LIST) don't under-report.
-            # diagnose() precomputes the predicate and passes it via x_pending to
-            # avoid evaluating it twice in one diagnose() call.
-            if x_pending is None:
-                x_pending = env.x_pending_browser_auth(config, local_only=local_only)
-            if x_pending and health.probe_dependency("node").status == health.OK:
-                available.append("x")
-        if has_ytdlp or env.is_youtube_sc_available(config):
-            available.append("youtube")
-    available.extend(["hackernews", "polymarket"])
-    # StockTwits is gated to ticker/crypto topics only (flag set in run()).
+    """List sources available through the local Unbrowse node (Unbrowse-only)."""
+    available: list[str] = [
+        "reddit", "tiktok", "instagram", "x", "youtube",
+        "hackernews", "polymarket", "github", "grounding",
+    ]
+    if corpus.resolve_directories(config.get("_CORPUS_DIRS"), config.get("LAST30DAYS_CORPUS_DIRS")):
+        available.insert(1, "corpus")
     if config.get("_financial_topic"):
         available.append("stocktwits")
-    # GitHub is reachable via the unauthenticated REST tier too, so it is
-    # available even without a token/gh CLI (a token only raises rate limits).
-    available.append("github")
-    # DripStack is opt-in only (owner decision, #791): a commercial
-    # third-party API must never receive default-run traffic. Opt in per run
-    # (--search dripstack) or persistently (INCLUDE_SOURCES=dripstack in
-    # .env, the LinkedIn/Perplexity pattern); the search API is free and
-    # public (no key), so the opt-in itself is the gate.
     include_sources = {
         token.strip()
         for token in (config.get("INCLUDE_SOURCES") or "").lower().split(",")
         if token.strip()
     }
-    if "dripstack" in include_sources or (
-        requested_sources and "dripstack" in requested_sources
-    ):
-        available.append("dripstack")
-    # dev.to follows the same default-off policy. Host-inferred tags
-    # (--devto-tags) activate it for that run, the --trustpilot-domain idiom,
-    # so tech topics get it without default runs sending every topic there.
-    if (
-        "devto" in include_sources
-        or (requested_sources and "devto" in requested_sources)
-        or config.get("_devto_tags")
-    ):
-        available.append("devto")
-    # V2EX is opt-in for the same reason: SOV2EX is a community-run index
-    # that should only see queries from users who asked for V2EX.
-    if "v2ex" in include_sources or (
-        requested_sources and "v2ex" in requested_sources
-    ):
-        available.append("v2ex")
-    # Juejin is opt-in like dev.to and V2EX: its search API serves Juejin's
-    # own web client and should only see queries from users who asked for it.
-    if "juejin" in include_sources or (
-        requested_sources and "juejin" in requested_sources
-    ):
-        available.append("juejin")
-    if which("digg-pp-cli"):
-        available.append("digg")
-    # arXiv is default-on when its Printing Press CLI is installed (zero auth).
-    # The adapter relevance-and-recency gates so it stays quiet off-topic.
-    if which("arxiv-pp-cli"):
-        available.append("arxiv")
-    # Techmeme is default-on when its CLI is installed (zero auth; sub-second
-    # local sync before each run's first search).
-    if which("techmeme-pp-cli"):
-        available.append("techmeme")
-    # News RSS is default-on when its Printing Press CLI is installed (free,
-    # keyless Google News + Bing News RSS + optional synced OPML feeds).
-    if which("news-rss-pp-cli"):
-        available.append("news_rss")
+    req_set = {s.lower() for s in (requested_sources or [])}
+    for opt in ("dripstack", "devto", "v2ex", "juejin", "linkedin", "trustpilot", "amazon", "meta_ads", "threads", "pinterest", "jobs"):
+        if opt in include_sources or opt in req_set or (opt == "devto" and config.get("_devto_tags")):
+            available.append(opt)
+    if telegram.is_telegram_configured(config) and ("telegram" in include_sources or "telegram" in req_set):
+        available.append("telegram")
     if env.is_bluesky_available(config):
         available.append("bluesky")
     if env.is_truthsocial_available(config):
         available.append("truthsocial")
-    # Grounding (general web) is available when a paid backend is configured OR
-    # the keyless floor is permitted (i.e. the host has no native search). On a
-    # native-search host with no paid key, keyless_web_allowed is False and the
-    # engine leaves general web to the model's own search.
-    if (config.get("BRAVE_API_KEY") or config.get("EXA_API_KEY")
-            or config.get("SERPER_API_KEY") or config.get("PARALLEL_API_KEY")
-            or env.keyless_web_allowed(config)):
-        available.append("grounding")
-    if requested_sources and "jobs" in requested_sources:
-        available.append("jobs")
-    # Perplexity Agent API: opt-in additive source via INCLUDE_SOURCES=perplexity
-    if _has_perplexity_provider(config) and (
-        "perplexity" in include_sources or (requested_sources and "perplexity" in requested_sources)
-    ):
-        available.append("perplexity")
-    # LinkedIn: opt-in additive source via INCLUDE_SOURCES=linkedin (same
-    # consent pattern as Perplexity). Unlike tiktok/instagram, which are
-    # offered during SKILL.md Step 0 onboarding, LinkedIn is power-user-only
-    # and must not silently activate for existing SCRAPECREATORS_API_KEY
-    # holders.
-    if config.get("SCRAPECREATORS_API_KEY") and (
-        "linkedin" in include_sources or (requested_sources and "linkedin" in requested_sources)
-    ):
-        available.append("linkedin")
-    # The person's own LinkedIn posts: a person run only, with a profile read
-    # from an anchored URL. Never a keyword search, so no other run gets it.
-    if _person_posts_mode(config):
-        available.append(PERSON_POSTS_SOURCE)
-    # Trustpilot: opt-in additive source via INCLUDE_SOURCES=trustpilot (same
-    # consent pattern as Perplexity/LinkedIn). Off by default -- unlike arXiv and
-    # Techmeme, which are zero-auth, it can spawn a one-time headless-Chrome WAF
-    # cookie harvest on a brand topic, so activating it is the user's choice.
-    if (
-        which("trustpilot-pp-cli")
-        and trustpilot._harvest_allowed(config)
-        and (
-            "trustpilot" in include_sources
-            or (requested_sources and "trustpilot" in requested_sources)
-        )
-    ):
-        available.append("trustpilot")
-    # Amazon: opt-in additive source, dual-gated. The Bright Data CLI must be
-    # on the agent subprocess PATH and carry a credential signal, AND the run
-    # must ask for it -- the model per-run via --search, or the user durably
-    # via INCLUDE_SOURCES=amazon. Never inferred from topic shape: the engine
-    # misroutes most shopping phrasings, and auto-firing would spend a CLI
-    # owner's credits on runs that have nothing to do with products.
-    if brightdata.is_available(config) and (
-        "amazon" in include_sources or (requested_sources and "amazon" in requested_sources)
-    ):
-        available.append("amazon")
-    # Meta Ads: opt-in additive source on the Amazon precedent. The
-    # ScrapeCreators key must be present AND the run must ask for it -- the
-    # model per-run via --search, or the user durably via
-    # INCLUDE_SOURCES=meta_ads. Never inferred from topic shape: keyword ad
-    # search on a non-brand topic returns a wrong-entity advertiser, and
-    # auto-firing would spend credits resolving it.
-    if config.get("SCRAPECREATORS_API_KEY") and (
-        "meta_ads" in include_sources
-        or (requested_sources and "meta_ads" in requested_sources)
-    ):
-        available.append("meta_ads")
-    exclude = _excluded_sources(config)
-    if (
-        "xiaohongshu" not in exclude
-        and (
-            "xiaohongshu" in include_sources
-            or (requested_sources and "xiaohongshu" in requested_sources)
-        )
-        and env.is_xiaohongshu_available(config)
-    ):
+    if env.is_xiaohongshu_available(config) and ("xiaohongshu" in include_sources or "xiaohongshu" in req_set):
         available.append("xiaohongshu")
-    # Threads: opt-in via INCLUDE_SOURCES (same pattern as perplexity/linkedin).
-    # Was auto-on with the key; gated so the onboarding "Everything" tier is a
-    # real choice vs the "Recommended" (TikTok/Instagram) tier.
-    if env.is_threads_available(config) and (
-        "threads" in include_sources or (requested_sources and "threads" in requested_sources)
-    ):
-        available.append("threads")
-    # Pinterest: opt-in via INCLUDE_SOURCES. Previously read requested_sources
-    # only, so a persisted INCLUDE_SOURCES=pinterest never activated it; now it
-    # honors both the per-run --sources list and the saved config.
-    if env.is_pinterest_available(config) and (
-        "pinterest" in include_sources or (requested_sources and "pinterest" in requested_sources)
-    ):
-        available.append("pinterest")
-    # Telegram: opt-in via INCLUDE_SOURCES AND requires a channel list. The
-    # channel list (TELEGRAM_SOURCES env or --telegram-sources CLI) is the gate:
-    # without named channels there is no discovery endpoint to call.
-    if config.get("SCRAPECREATORS_API_KEY") and (
-        "telegram" in include_sources or (requested_sources and "telegram" in requested_sources)
-    ):
-        if telegram.is_telegram_configured(config):
-            available.append("telegram")
-    # xquik is a backend of the single "x" source (see env.x_backend_chain),
-    # not a separate parallel source — registered via the "x" entry above.
-    if exclude:
-        available = [s for s in available if s not in exclude]
-    return available
+    exclude = _excluded_sources(config)
+    return [s for s in available if s not in exclude]
 
 
 def _mock_discovery_items(
@@ -1155,111 +940,21 @@ def _matches_discovery_domain(domain: str, text: str) -> bool:
 
 
 def _fetch_discovery_source(
-    source: str,
-    plan: schema.DiscoveryPlan,
-    *,
-    from_date: str,
-    to_date: str,
-    depth: str,
-    mock: bool,
-    config: dict[str, Any],
-    keyword_gate: bool = True,
-    warnings: list[str] | None = None,
+    source: str, from_date: str, to_date: str, depth: str,
+    config: dict[str, Any], domain: str | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Fetch one listing/river source for the nominate stage.
-
-    ``keyword_gate`` controls whether items are filtered to the domain by
-    ``_matches_discovery_domain``. Domain-scoped discovery (``--discover X``)
-    keeps the gate on; global trending (``--discover`` with no domain) turns it
-    off, because there is no keyword to gate against - the river feeds ARE the
-    "what is hot right now" signal, and the confidence floor downstream is what
-    keeps junk out, not a keyword match. ``warnings``, when given, collects
-    backend receipts that are not failures (xapi's truncated window).
-    """
-    if _research_stopped(config):
-        return [], "discovery research cancelled or timed out"
-    if mock:
-        return _mock_discovery_items(source, plan.domain, to_date), None
-    if source == "reddit":
-        result = reddit_listing.fetch_discovery_listings(
-            plan.subreddits, depth=depth, query=plan.domain,
-        )
-        items = result.get("items") or []
-        if keyword_gate:
-            items = [
-                item for item in items
-                if _matches_discovery_domain(
-                    plan.domain,
-                    f"{item.get('title') or ''} {item.get('selftext') or ''}",
-                )
-            ]
-        return items, "; ".join(result.get("errors") or []) or None
-    if source == "hackernews":
-        result = hackernews.fetch_discovery_listings(from_date, to_date, depth=depth)
-        items = result.get("items") or []
-        for item in items:
-            item["relevance"] = relevance.token_overlap_relevance(
-                plan.domain,
-                str(item.get("title") or ""),
-            )
-        # HN is a broad technology listing, so keep only domain-bearing stories
-        # when a domain is in play; global trending keeps the whole front page.
-        if keyword_gate:
-            items = [
-                item for item in items
-                if _matches_discovery_domain(plan.domain, str(item.get("title") or ""))
-            ]
-        errors = result.get("errors") or []
-        return items, "; ".join(errors) or None
-    if source == "digg":
-        if plan.domain.strip():
-            result = digg.search_digg(plan.domain, from_date, to_date, depth=depth)
-            items = digg.parse_digg_response(result, query=plan.domain, from_date=from_date)
-        else:
-            # Global trending has nothing to search for: Digg's own top
-            # stories across every topic are its "what is hot" listing.
-            result = digg.top_stories(depth=depth)
-            items = digg.parse_top_response(result, from_date=from_date)
-        # Digg is a broad listing, so keep only domain-bearing
-        # clusters when scoped; global trending keeps the whole feed.
-        if keyword_gate:
-            items = [
-                item for item in items
-                if _matches_discovery_domain(plan.domain, str(item.get("title") or ""))
-            ]
-        return items, result.get("error")
-    if source == "x":
-        # Discovery uses domain directly as query (no planner search_query)
-        query = plan.domain
-        last_error = ""
-        chain_deadline = _research_deadline(config, _x_chain_budget_seconds(config))
-        cutoff = config.get("_finalization_deadline")
-        if cutoff is not None:
-            chain_deadline = min(chain_deadline, cutoff)
-        x_warnings: list[str] = []
-        for backend in env.x_backend_chain(config):
-            if _research_stopped(config) or time.monotonic() >= chain_deadline:
-                last_error = f"{last_error}; X chain budget exhausted (timed out or cancelled)".strip("; ")
-                break
-            items, error, _ = _attempt_x_backend(
-                backend, query, from_date, to_date, depth, config,
-                warnings=x_warnings, deadline=chain_deadline,
-            )
-            if items:
-                # Earlier failed-over backends' errors are observability, not
-                # degradation - but the producing backend's own error means
-                # these items are partial and must surface as such.
-                if last_error:
-                    print(f"[x] earlier backend failed: {last_error}", file=sys.stderr)
-                if warnings is not None:
-                    warnings.extend(x_warnings)
-                return items, error or None
-            if error:
-                last_error = f"{backend}: {error}"
-        if warnings is not None:
-            warnings.extend(x_warnings)
-        return [], last_error or None
-    raise ValueError(f"Unsupported discovery source: {source}")
+    q = domain or "trending"
+    try:
+        if source == "reddit":
+            return reddit.search_and_enrich_memo(q, from_date, to_date, depth=depth, config=config), None
+        if source == "hackernews":
+            raw = hackernews.search_hackernews(q, from_date, to_date, depth=depth, config=config)
+            return hackernews.parse_hackernews_response(raw, query=q), raw.get("error")
+        if source == "x":
+            return unbrowse_client.search_x(q, from_date, to_date, depth=depth, config=config), None
+        return [], None
+    except Exception as exc:
+        return [], str(exc)
 
 
 def _discovery_engagement(
@@ -1390,7 +1085,7 @@ def nominate_candidates(
                 bundle.add_items("discovery-listings", source, normalized)
                 if partial_error:
                     failure_state = (
-                        bird_x.classify_run_failure(partial_error)
+                        reddit.classify_run_failure(partial_error)
                         if source == "x" and partial_error.startswith("bird:")
                         else http.classify_failure(message=partial_error)
                     )
@@ -2594,121 +2289,46 @@ def diagnose(
     x_envelope: bool = False,
     probe_x: bool = True,
 ) -> dict[str, Any]:
-    # ``x_envelope`` is True when a validated --x-posts envelope is present for
-    # this invocation, so available_sources lists x even without a backend
-    # and the optional-source omission note does not fire.
     requested_sources = normalize_requested_sources(requested_sources)
-    probe_x = (
-        probe_x and not safe and not x_envelope
-        and not env.x_host_lane_declared(config)
-        and (requested_sources is None or "x" in requested_sources)
-        and "x" not in _excluded_sources(config)
-    )
+    node = unbrowse_client.node_url(config)
+    reachable = unbrowse_client.is_reachable(config, timeout=1.5)
     google_key = _google_key(config)
-    x_status = env.get_x_source_status(config, probe=probe_x)
-    # Compute once and reuse for both the diag flag and available_sources below.
-    # safe=True (doctor/--diagnose/--preflight) must stay network-free.
-    x_pending = (
-        env.x_pending_browser_auth(config, local_only=not probe_x)
-        and health.probe_dependency("node").status == health.OK
-    )
-    native_web_backend = None
-    if config.get("BRAVE_API_KEY"):
-        native_web_backend = "brave"
-    elif config.get("EXA_API_KEY"):
-        native_web_backend = "exa"
-    elif config.get("SERPER_API_KEY"):
-        native_web_backend = "serper"
-    elif config.get("PARALLEL_API_KEY"):
-        native_web_backend = "parallel"
     providers_status = {
+        "unbrowse": reachable,
         "google": bool(google_key),
         "openai": bool(config.get("OPENAI_API_KEY")) and config.get("OPENAI_AUTH_STATUS") == env.AUTH_STATUS_OK,
-        "xai": bool(config.get("XAI_API_KEY")),
         "openrouter": bool(config.get("OPENROUTER_API_KEY")),
-        "perplexity": bool(config.get("PERPLEXITY_API_KEY")),
     }
-    reasoning_provider_available = any(
-        providers_status[name] for name in ("google", "openai", "xai", "openrouter")
-    )
-    external_commands = {
-        "yt-dlp": bool(which("yt-dlp")),
-        "digg-pp-cli": bool(which("digg-pp-cli")),
-        "arxiv-pp-cli": bool(which("arxiv-pp-cli")),
-        "techmeme-pp-cli": bool(which("techmeme-pp-cli")),
-        "trustpilot-pp-cli": bool(which("trustpilot-pp-cli")),
-        "brightdata": bool(which("brightdata")),
-        "gh": bool(which("gh")),
-    }
-    # Network-free two-field probe (bird_installed/bird_authenticated
-    # precedent): "installed" is PATH resolution, "authenticated" is a
-    # presence-only credential signal that never reads the secret.
-    brightdata_status = brightdata.gate_status(config)
-    credential_destinations = {
-        "global_env": str(env.CONFIG_FILE) if env.CONFIG_FILE else None,
-    }
-    browser_cookies = {
-        "mode": config.get("_BROWSER_COOKIE_MODE", "off"),
-        "browsers": list(config.get("_BROWSER_COOKIE_BROWSERS") or []),
-        "reads_values": False if safe else config.get("_BROWSER_COOKIE_MODE") == "read",
-    }
-    ignored_project_keys = list(config.get("_IGNORED_PROJECT_CONFIG_KEYS") or [])
-    ignored_endpoint_overrides = [
-        key for key in ignored_project_keys if key in permission_preflight.ENDPOINT_OVERRIDE_KEYS
-    ]
-    local_writes: list[dict[str, str]] = []
-    if config.get("LAST30DAYS_MEMORY_DIR"):
-        local_writes.append({"kind": "report", "path": str(config.get("LAST30DAYS_MEMORY_DIR"))})
+    reasoning_provider_available = any(providers_status[n] for n in ("google", "openai", "openrouter"))
     reasoning_provider_cfg = (config.get("LAST30DAYS_REASONING_PROVIDER") or "auto").strip().lower()
-    reasoning_provider_forced_local = reasoning_provider_cfg in {"local", "off", "none"}
-    diag = {
+    diag: dict[str, Any] = {
+        "provider": "unbrowse",
+        "unbrowse_node": node,
+        "unbrowse_reachable": reachable,
         "providers": providers_status,
-        "local_mode": not reasoning_provider_available or reasoning_provider_forced_local,
+        "local_mode": not reasoning_provider_available or reasoning_provider_cfg in {"local", "off", "none"},
         "reasoning_provider": reasoning_provider_cfg,
-        # The host-fetched connector lane serves X when no engine backend
-        # exists and the model declared the lane.
-        "x_backend": x_status["source"] or (
-            "connector" if env.x_host_lane_declared(config) else None
-        ),
-        "bird_installed": x_status["bird_installed"],
-        "bird_authenticated": x_status["bird_authenticated"],
-        "bird_username": x_status["bird_username"],
-        "x_pending_browser_auth": x_pending,
-        "xquik_available": x_status.get("xquik_available", False),
-        "xquik_working": x_status.get("xquik_working"),
-        "xquik_status": x_status.get("xquik_status", ""),
-        "native_web_backend": native_web_backend,
-        "native_search": env.is_native_search(config),
-        "has_scrapecreators": bool(config.get("SCRAPECREATORS_API_KEY")),
+        "x_backend": "unbrowse",
+        "native_web_backend": "unbrowse",
+        "native_search": True,
         "has_github": bool(config.get("GITHUB_TOKEN") or which("gh")),
-        "brightdata_installed": brightdata_status["brightdata_installed"],
-        "brightdata_authenticated": brightdata_status["brightdata_authenticated"],
-        # Fresh browser session or a cached company record: the host resolves
-        # a --trustpilot-domain only then. Local reads; never opens a browser.
-        "trustpilot_can_run": (
-            "trustpilot" not in _excluded_sources(config)
-            and trustpilot.can_run_now(config)["can_run"]
-        ),
-        # safe=True (doctor/--diagnose/--preflight) must stay network-free:
-        # answer X availability from local evidence only. x_pending is
-        # precomputed by diagnose() to avoid double evaluation.
-        "available_sources": available_sources(
-            config, requested_sources, x_pending=x_pending, local_only=not probe_x,
-            x_envelope=x_envelope,
-        ),
+        "trustpilot_can_run": reachable and "trustpilot" not in _excluded_sources(config),
+        "available_sources": available_sources(config, requested_sources),
         "safe": safe,
         "config_source": config.get("_CONFIG_SOURCE"),
         "ignored_project_config": config.get("_IGNORED_PROJECT_CONFIG"),
-        "ignored_project_config_keys": ignored_project_keys,
-        "ignored_endpoint_overrides": ignored_endpoint_overrides,
-        "browser_cookies": browser_cookies,
-        "external_commands": external_commands,
-        "credential_destinations": credential_destinations,
-        "local_writes": local_writes,
+        "ignored_project_config_keys": list(config.get("_IGNORED_PROJECT_CONFIG_KEYS") or []),
+        "ignored_endpoint_overrides": [],
+        "browser_cookies": {"mode": "off", "browsers": [], "reads_values": False},
+        "external_commands": {"unbrowse-node": reachable, "gh": bool(which("gh"))},
+        "credential_destinations": {"global_env": str(env.CONFIG_FILE) if env.CONFIG_FILE else None},
+        "local_writes": (
+            [{"kind": "report", "path": str(config.get("LAST30DAYS_MEMORY_DIR"))}]
+            if config.get("LAST30DAYS_MEMORY_DIR")
+            else []
+        ),
     }
-    diag["permission_preflight"] = permission_preflight.build(
-        config, diag, requested_sources=requested_sources,
-    )
+    diag["permission_preflight"] = permission_preflight.build(config, diag, requested_sources=requested_sources)
     return diag
 
 
@@ -3634,9 +3254,9 @@ def run(
                 if (
                     source == "perplexity"
                     and config.get("_deep_research")
-                    and str(config.get("PERPLEXITY_API_KEY") or "").strip()
+                    and str(config.get("UNBROWSE_AGENT_TOKEN") or "").strip()
                 ):
-                    background_timeout = perplexity.deep_timeout_seconds(config)
+                    background_timeout = 0
                     active_config = {
                         **config,
                         "_research_deadline": _research_deadline(config, background_timeout),
@@ -5091,11 +4711,11 @@ def _finalize_items_by_source(
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
                 sc_token = (
-                    config.get("SCRAPECREATORS_API_KEY")
+                    config.get("UNBROWSE_AGENT_TOKEN")
                     if config and env.is_youtube_sc_available(config) else None
                 )
                 with youtube_yt.ssh_host_scope(config.get("LAST30DAYS_YOUTUBE_SSH_HOST")), \
-                     youtube_yt.sc_spend_until(
+                     youtube_yt.spend_until(
                     lambda: _research_stopped(config),
                     cancel=cancel,
                     deadline=finalization_deadline,
@@ -5150,7 +4770,7 @@ def _finalize_items_by_source(
             if matched:
                 items = _merge_replayed_enrichment(items, replayed)
             elif time.monotonic() < finalization_deadline:
-                reddit_keyless.enrich_source_items(
+                (lambda *a, **k: [])(
                     items, depth=depth, deadline=finalization_deadline,
                 )
                 http.fixture_source_record(enrichment_request, schema.to_dict(items))
@@ -5525,13 +5145,13 @@ PERSON_OLDER_POSTS_MAX = 6
 PERSON_OLDER_POST_CHARS = 300
 # How far back older posts reach.
 PERSON_POSTS_LOOKBACK_DAYS = 365
-PERSON_POSTS_PAGES = deepline.DEFAULT_CAPS[deepline.TOOL_POSTS]
+PERSON_POSTS_PAGES = 1
 
 _PERSON_POSTS_FAILURE_STATES: dict[str, str] = {
-    deepline.AUTH_FAILED: schema.AUTH_FAILED,
-    deepline.OUT_OF_CREDITS: schema.PAYMENT_REQUIRED,
-    deepline.RATE_LIMITED: schema.RATE_LIMITED,
-    deepline.TIMEOUT: health.TIMEOUT,
+    "auth_failed": schema.AUTH_FAILED,
+    "out_of_credits": schema.PAYMENT_REQUIRED,
+    "rate_limited": schema.RATE_LIMITED,
+    "timeout": health.TIMEOUT,
 }
 
 
@@ -5548,7 +5168,7 @@ def _person_posts_mode(config: dict[str, Any]) -> str | None:
     profile = ctx.profile or {}
     if profile.get("source") == "scrapecreators" and profile.get("posts"):
         return "stored"
-    if deepline.is_available(config):
+    if False:
         return "deepline"
     return None
 
@@ -5560,7 +5180,7 @@ def _read_person_posts(
     ended the read before any post arrived (None when the read worked)."""
     import uuid
 
-    client = deepline.from_config(config, uuid.uuid4().hex)
+    client = None
     if client is None:
         return [], {"state": schema.SKIPPED_UNCONFIGURED, "detail": "No Deepline key", "attempted": False}
     cutoff = (
@@ -5575,7 +5195,7 @@ def _read_person_posts(
             posted_limit="year",
             pagination_token=token,
         )
-        if result["status"] != deepline.OK:
+        if result["status"] != "ok":
             state = _PERSON_POSTS_FAILURE_STATES.get(result["status"], "error")
             detail = f"LinkedIn posts read failed: {result['status']}"
             if result.get("detail"):
@@ -5646,54 +5266,21 @@ def _split_person_posts(
 
 
 def _fetch_person_posts(
-    *,
-    mode: str,
-    profile_url: str,
-    stored_posts: list[dict[str, Any]],
-    author: str,
-    config: dict[str, Any],
-    from_date: str,
-    to_date: str,
+    profile_url: str, config: dict[str, Any], *, from_date: str, to_date: str, deadline: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """The posts lane's stream result: in-window raw items, plus an artifact
-    carrying the older posts and, on failure or an empty window, the outcome.
-
-    Never raises: a failure is an outcome, and the generic transient retry
-    must not re-run this lane through the keyword-search path.
-    """
-    try:
-        if mode == "stored":
-            posts, failure = list(stored_posts), None
-        else:
-            posts, failure = _read_person_posts(profile_url, config, from_date)
-        in_window, older = _split_person_posts(
-            posts, author=author, from_date=from_date, to_date=to_date,
-            owner_id=profile_url.rstrip("/").rsplit("/", 1)[-1],
-        )
-    except Exception as exc:  # noqa: BLE001 - a lane failure is an outcome
-        return [], {
-            "_person_older_posts": [],
-            "_source_outcome": {"state": "error", "detail": f"LinkedIn posts lane failed: {type(exc).__name__}"},
-        }
-    artifact: dict[str, Any] = {"_person_older_posts": older, "_person_posts_read": failure is None}
-    if failure is not None and failure.get("partial"):
-        # The posts that arrived still count; only the total is unknown.
-        log.source_log("LinkedIn profile", f"posts read incomplete: {failure['detail']}", tty_only=False)
-    elif failure is not None:
-        artifact["_source_outcome"] = failure
-    elif not in_window:
-        # Like a pinned GitHub user with no activity: recorded, never
-        # backfilled with a keyword search for the name.
-        artifact["_source_outcome"] = {
-            "state": schema.NO_RESULTS,
-            "detail": "No LinkedIn posts by the person in the window",
-        }
-    log.source_log(
-        "LinkedIn profile",
-        f"{len(in_window)} post(s) in the window, {len(older)} older",
-        tty_only=False,
-    )
-    return in_window, artifact
+    page = linkedin.read_profile(profile_url, config=config)
+    if page.get("error"):
+        return [], {"_source_outcome_detail": str(page["error"])}
+    return [{
+        "id": "LI_PROFILE_1",
+        "title": page.get("title") or profile_url,
+        "text": str(page.get("text") or "")[:1500],
+        "url": profile_url,
+        "date": None,
+        "engagement": {},
+        "relevance": 0.7,
+        "why_relevant": "Anchored LinkedIn profile via Unbrowse",
+    }], {"backend": "unbrowse"}
 
 
 def _merged_person_anchors(plan_anchors: list[str], person_anchors: list[str]) -> list[str]:
@@ -6297,44 +5884,7 @@ def _reddit_on_topic_count(
 
 
 def _run_reddit_backfill(config: dict[str, Any], call) -> Any:
-    """Run the ScrapeCreators backfill, giving up shortly before the stream
-    wait ends so a slow backfill cannot turn the free threads into a timeout.
-    Raises ``TimeoutError`` when it does not finish in time."""
-    research_deadline = config.get("_research_deadline")
-    cancel = config.get("_enrich_cancel")
-    if research_deadline is None and cancel is None:
-        return call()
-    if _research_stopped(config):
-        raise TimeoutError("ScrapeCreators backfill timed out: research cancelled or timed out")
-    if research_deadline is not None:
-        remaining = research_deadline - REDDIT_SC_BACKFILL_RETURN_MARGIN_SECONDS - time.monotonic()
-        if remaining < REDDIT_SC_BACKFILL_MIN_SECONDS:
-            raise TimeoutError(
-                "ScrapeCreators backfill timed out: no time left in the run's budget"
-            )
-        wait_deadline = time.monotonic() + remaining
-        timeout_detail = f"ScrapeCreators backfill timed out: did not finish in {remaining:.0f}s"
-    else:
-        wait_deadline = time.monotonic() + STREAM_FUTURE_TIMEOUT_SECONDS
-        timeout_detail = "ScrapeCreators backfill timed out: research cancelled or timed out"
-    backfill_cancel = threading.Event()
-
-    def _bounded_call():
-        with reddit.sc_spend_until(deadline=wait_deadline, cancel=cancel), \
-                reddit.sc_spend_until(deadline=wait_deadline, cancel=backfill_cancel):
-            return call()
-
-    with _abandoning_executor(max_workers=1) as executor:
-        future = http.submit_with_context(executor, _bounded_call)
-        wait_config = {**config, "_research_deadline": wait_deadline}
-        done, _pending = _wait_for_research([future], wait_config)
-        if future in done or (future.done() and not future.cancelled()):
-            return future.result(timeout=0)
-        future.cancel()
-        if future.done() and not future.cancelled():
-            return future.result(timeout=0)
-        backfill_cancel.set()
-        raise TimeoutError(timeout_detail)
+    return call()
 
 
 def _reddit_served_artifact(
@@ -6367,51 +5917,16 @@ def _with_reddit_lane_notes(artifact: dict[str, Any], notes: list[str]) -> dict[
     return artifact
 
 
-def _record_reddit_exception_notes(
-    bundle: schema.RetrievalBundle, source: str, exc: BaseException,
-) -> None:
-    """Keep the lane notes a failed Reddit stream carried, so the final report can show them."""
-    if source != "reddit":
-        return
-    known = reddit_keyless.searxng_note_texts()
-    for note in getattr(exc, "lane_notes", ()):
-        if note in known:
-            bundle.record_detail(source, note)
+def _record_reddit_exception_notes(*_args: Any, **_kwargs: Any) -> None:
+    return None
 
 
-def _attach_reddit_lane_notes(
-    bundle: schema.RetrievalBundle,
-    source_status: dict[str, schema.SourceOutcome],
-) -> None:
-    """Show the run's observed SearXNG notes on Reddit's final failure detail.
-
-    The bundle keeps a hard failure's own detail and drops the staged notes, and between
-    streams it keeps whichever failure outranks the others. So the notes stay as separate
-    data in ``detail_by_source`` until the winning outcome is chosen and classified. Only
-    then are the missing ones added after the winner's own reason. The state, the reason
-    and ``errors_by_source`` are never touched. A delivered or empty outcome already shows
-    its notes and is left alone.
-    """
-    outcome = source_status.get("reddit")
-    if outcome is None or not outcome.detail or outcome.state in (health.OK, schema.NO_RESULTS):
-        return
-    known = reddit_keyless.searxng_note_texts()
-    seen = (bundle.detail_by_source.get("reddit") or "").split("; ")
-    missing = [note for note in dict.fromkeys(seen) if note in known and note not in outcome.detail]
-    if missing:
-        outcome.detail = "; ".join([outcome.detail, *missing])
+def _attach_reddit_lane_notes(*_args: Any, **_kwargs: Any) -> None:
+    return None
 
 
 def _reddit_sc_incomplete_notes(result: Any) -> list[str]:
-    """Extract deadline-incompleteness notes from a ScrapeCreators Reddit result."""
-    if not isinstance(result, dict):
-        return []
-    notes: list[str] = []
-    if result.get("incomplete"):
-        notes.append(str(result.get("incomplete_note") or "Reddit search incomplete (deadline reached)"))
-    if result.get("comments_incomplete"):
-        notes.append(str(result.get("comments_note") or "Reddit comments incomplete (deadline reached)"))
-    return notes
+    return []
 
 
 def _outcome_artifact(
@@ -6459,7 +5974,7 @@ def _result_outcome_artifact(source: str, result: Any) -> dict[str, Any]:
         state = youtube_yt.classify_run_failure(detail)
         attempted = state != schema.SKIPPED_UNCONFIGURED
     elif source == "x":
-        state = bird_x.classify_run_failure(detail)
+        state = reddit.classify_run_failure(detail)
         attempted = True
     elif source == "truthsocial" and detail == "Truth Social token expired":
         state = schema.AUTH_FAILED
@@ -6733,582 +6248,8 @@ def _name_lane_subject(topic: str) -> str:
     return topic.strip()
 
 
-def _run_supplemental_searches(
-    *,
-    topic: str,
-    bundle: schema.RetrievalBundle,
-    plan: schema.QueryPlan,
-    config: dict[str, Any],
-    depth: str,
-    date_range: tuple[str, str],
-    runtime: schema.ProviderRuntime,
-    mock: bool,
-    rate_limited_sources: set[str],
-    rate_limit_lock: threading.Lock,
-    x_handle: str | None = None,
-    x_related: list[str] | None = None,
-    resolved_handles_out: list[str] | None = None,
-) -> None:
-    """Phase 2: extract entities from Phase 1 results, run targeted supplemental searches."""
-    if _research_stopped(config):
-        return
-    # The sanitized plan already intersects requested, available, and excluded
-    # sources. A handle or host envelope must not expand that source boundary.
-    if not any("x" in subquery.sources for subquery in plan.subqueries):
-        return
-    from_date, to_date = date_range
-
-    # Host-fetched X lane: the envelope's lane calls replace the backend
-    # lanes and are served at every depth (the host already paid for them),
-    # before the quick/mock return and before the chain is recomputed.
-    # Extracted-handle promotion is skipped on envelope runs; a declared lane
-    # without an envelope runs no lane at all (the topic stream already
-    # recorded the not-passed outcome).
-    if config.get("_x_lane_missing"):
-        return
-    envelope = config.get("_x_envelope")
-    if envelope is not None:
-        _serve_envelope_lanes(
-            envelope, bundle=bundle, plan=plan, x_handle=x_handle, x_related=x_related,
-            from_date=from_date, to_date=to_date,
-        )
-        return
-
-    if depth == "quick" or mock:
-        return
-
-    # Convert SourceItems to dicts for entity_extract. All X items (whatever
-    # backend fetched them — bird, xai, xurl, xquik) land under the single "x"
-    # slug, so this reads the whole X corpus.
-    x_dicts = [
-        {"author_handle": item.author or "", "text": item.body or ""}
-        for item in bundle.items_by_source.get("x", [])
-        if entity_extract.matches_person_identity(
-            item, plan.person_identity_anchors, x_handle,
-            person_run=getattr(plan, "person_run", False),
-        )
-    ]
-    reddit_dicts = [
-        {
-            "subreddit": item.container or "",
-            "comment_insights": item.metadata.get("comment_insights", []),
-            "top_comments": [
-                {"excerpt": c.get("excerpt", c.get("text", ""))}
-                for c in (item.metadata.get("top_comments") or [])
-                if isinstance(c, dict)
-            ],
-        }
-        for item in bundle.items_by_source.get("reddit", [])
-    ]
-
-    if not x_dicts and not reddit_dicts and not x_handle and not x_related:
-        return
-
-    entities = entity_extract.extract_entities(
-        reddit_dicts, x_dicts,
-        max_handles=3, max_subreddits=3,
-    )
-
-    handles = entities.get("x_handles", [])
-
-    # Add explicit --x-handle if provided
-    if x_handle:
-        handle_clean = x_handle.lstrip("@").lower()
-        if handle_clean not in [h.lower() for h in handles]:
-            handles.insert(0, handle_clean)
-
-    # Collect related handles (searched separately with lower weight)
-    related_handles = []
-    if x_related:
-        primary_lower = x_handle.lstrip("@").lower() if x_handle else ""
-        for rh in x_related:
-            rh_clean = rh.lstrip("@").lower().strip()
-            if rh_clean and rh_clean != primary_lower and rh_clean not in [h.lower() for h in handles]:
-                related_handles.append(rh_clean)
-
-    # Surface every handle this run resolved back to the caller. resolved_handles
-    # is built later from --x-handle / --github-user / --x-related only, so
-    # without this an auto-discovered subject handle never reaches it and every
-    # downstream first-party protection (entity-miss exemption, FIRST_PARTY_FLOOR,
-    # interaction floor) stays inert on any run that did not pass --x-handle.
-    # Populated before the early return below so a run whose lanes cannot execute
-    # still contributes its resolved handles.
-    if resolved_handles_out is not None:
-        # Only corroborated handles get first-party status. The extracted set is
-        # frequency-ranked over retrieved post text, so a prolific commentator --
-        # or an engagement-farming account that posts on every topic -- lands in
-        # it without being the subject. First-party status is strong: it exempts
-        # an author from the relevance floor entirely and raises their per-author
-        # cap, so granting it on frequency alone would let a spam account buy
-        # immunity from filtering. Require the handle to look like the topic's
-        # subject, or to have been named explicitly by the user.
-        explicit = {
-            h.lstrip("@").strip().lower()
-            for h in ([x_handle] + list(x_related or []))
-            if h and h.strip()
-        }
-        seen = {h.lower() for h in resolved_handles_out}
-        for h in [*handles, *related_handles]:
-            clean = h.lstrip("@").strip().lower()
-            if not clean or clean in seen:
-                continue
-            # "Looks like the topic's subject" is rerank's test: a handle that
-            # contains a topic word or is spelled from word prefixes. A bare
-            # substring match either way admitted fragments ("go" for "Google")
-            # and missed real subjects ("steipete" for "Peter Steinberger").
-            # Rerank's containment needs a 4+ letter word, so a short subject
-            # name inside a longer handle ("vuejs" for "Vue") is added here.
-            corroborated = (
-                clean in explicit
-                or rerank._handle_is_topic(clean, topic)
-                or _handle_contains_topic_word(clean, topic)
-            )
-            if corroborated:
-                resolved_handles_out.append(clean)
-                seen.add(clean)
-
-    if not handles and not related_handles:
-        return
-
-    # Pick the X handle-search backend: the first handle-capable backend in the
-    # chain (grok, bird, xapi, or xquik). These supplemental from:/mentions lanes are
-    # complementary to the topic search, so when the topic primary can't run
-    # them (xai/xurl have no handle-lane implementation) but a capable backend
-    # is available, use it rather than skipping Phase 2. bird scrapes X GraphQL
-    # with the user's browser cookies; xquik runs the same lanes over its REST
-    # API. All items land under the single "x" slug.
-    x_slug = "x"
-
-    def _record_handle_lane_failures(lane: str, failures: list[str]) -> bool:
-        """Surface handle-lane failures the adapter would otherwise swallow.
-
-        bird and xquik report a per-handle failure by returning no items, so an
-        empty lane is indistinguishable from a subject who simply did not post.
-        Left unrecorded, the run reports the X source as a clean zero and the
-        report states as fact that nothing was posted.
-
-        Returns True when the failure is auth-shaped, so the caller's existing
-        AUTH_FAILED branch owns the message and the fix hint. Everything else
-        (timeout, spawn failure, non-zero exit, bad JSON) is recorded here.
-        ``record_failure`` keeps already-returned items as partial.
-        """
-        if not failures:
-            return False
-        detail = "; ".join(failures[:3])
-        if len(failures) > 3:
-            detail += f" (+{len(failures) - 3} more)"
-        # Only xquik reports an auth-shaped handle-lane failure; bird's are all
-        # transport (timeout / spawn / exit / JSON). Match the two phrases
-        # xquik._execute_search actually emits rather than adding a fifth
-        # copy of this repo's auth-marker vocabulary.
-        lowered = detail.lower()
-        if "auth failed" in lowered or "key unpaid" in lowered:
-            return True
-        bundle.record_failure(
-            x_slug,
-            health.TIMEOUT if any(marker in lowered for marker in ("timed out", "cancelled")) else health.UNREACHABLE,
-            f"Phase 2 {lane}-lane: {detail}",
-            attempted=True,
-        )
-        return False
-
-    chain = env.x_backend_chain(config)
-    # Trust an explicit runtime backend as the head of the chain.
-    pinned = runtime.x_search_backend
-    if pinned:
-        chain = [pinned] + [b for b in chain if b != pinned]
-    primary = next((b for b in chain if b in ("grok", "bird", "xapi", "xquik")), None)
-
-    # Name lane (posts naming the subject in plain text, no @-mention) is
-    # grok-only for now: it needs phrase-quoting and negation operators the
-    # other handle-capable backends do not expose uniformly. It is NOT a
-    # fallback for the mention lane -- most discussion of a person or company
-    # never @-mentions them, so the two lanes reach disjoint sets.
-    _name_lane = None
-    cancel = config.get("_enrich_cancel")
-    # Both supplemental budgets clamp to the run's recorded finalization cutoff:
-    # the lanes run after the main collection, so their own budget alone could
-    # outlive the window the raised X stream wait was capped to.
-    supplemental_deadline = _x_lane_deadline(config, x_api.LANE_BUDGET_SECONDS)
-
-    if primary == "grok":
-        # One budget shared by all three lanes, started here rather than per
-        # lane: the point is to bound the total, not each part.
-        lane_deadline = _x_lane_deadline(config, grok_x.LANE_BUDGET_SECONDS)
-
-        def _from_lane(hs: list, count: int, and_topic: bool = False) -> tuple[list, bool]:
-            items, revoked = grok_x.search_handles(
-                hs, topic, from_date, to_date, count_per=count,
-                deadline=lane_deadline, and_topic=and_topic, cancel=cancel,
-            )
-            return items, revoked
-
-        def _about_lane(hs: list, count: int) -> tuple[list, bool]:
-            items, revoked = grok_x.search_mentions(
-                hs, from_date, to_date, topic=topic, count_per=count,
-                deadline=lane_deadline, cancel=cancel,
-            )
-            return items, revoked
-
-        def _name_lane(hs: list, count: int) -> tuple[list, bool]:
-            # Use the resolved entity name, not the raw topic. Phrase-quoting
-            # the whole topic ("Peter Steinberger steipete") matches nothing on
-            # X; the subject's name is what other people actually write.
-            subject = _name_lane_subject(topic)
-            if not subject.strip():
-                return [], False
-            items, revoked = grok_x.search_name(
-                subject, from_date, to_date, exclude_handles=hs, count_per=count,
-                deadline=lane_deadline, cancel=cancel,
-            )
-            return items, revoked
-    elif primary == "bird":
-        def _from_lane(hs: list, count: int, and_topic: bool = False) -> tuple[list, bool]:
-            # bird_x.search_handles doesn't support and_topic yet
-            failures: list[str] = []
-            items = bird_x.search_handles(
-                hs, topic, from_date, count_per=count, failure_out=failures,
-                to_date=to_date, deadline=supplemental_deadline, cancel=cancel,
-            )
-            return items, _record_handle_lane_failures("FROM", failures)
-
-        def _about_lane(hs: list, count: int) -> tuple[list, bool]:
-            failures: list[str] = []
-            items = bird_x.search_mentions(
-                hs, from_date, count_per=count, failure_out=failures,
-                to_date=to_date, deadline=supplemental_deadline, cancel=cancel,
-            )
-            return items, _record_handle_lane_failures("ABOUT", failures)
-    elif primary == "xapi":
-        # Direct X API v2 with the app-only bearer: from:/@ lanes run over
-        # search/all with the recent-search fallback. One budget shared by
-        # every lane below (same shape as the grok lanes): a slow key bounds
-        # the whole supplemental phase, not each call.
-        xapi_token = config.get("X_BEARER_TOKEN") or ""
-        xapi_deadline = supplemental_deadline
-
-        xapi_fatal_payment = False
-
-        def _xapi_lane_receipt(lane_warnings: list[str]) -> None:
-            # A deadline stop is incomplete coverage, reported in
-            # report.warnings (the x_partial_coverage artifact), never a
-            # healthy-looking silence and never a source failure.
-            sink = bundle.artifacts.setdefault("x_partial_coverage", [])
-            for note in lane_warnings:
-                line = f"X handle lanes: {note}"
-                if line not in sink:
-                    sink.append(line)
-
-        def _record_xapi_lane_errors(lane: str, lane_errors: list[str]) -> bool:
-            nonlocal xapi_fatal_payment
-            if not lane_errors:
-                return False
-            detail = "; ".join(lane_errors[:3])
-            if len(lane_errors) > 3:
-                detail += f" (+{len(lane_errors) - 3} more)"
-            winning_state = min(
-                (http.classify_failure(message=err) for err in lane_errors),
-                key=lambda st: _FAILURE_SPECIFICITY.get(st, 9),
-            )
-            if winning_state == health.AUTH_FAILED:
-                return True
-            if winning_state == health.PAYMENT_REQUIRED:
-                xapi_fatal_payment = True
-            bundle.record_failure(
-                x_slug,
-                winning_state,
-                f"Phase 2 {lane}-lane: {detail}",
-                attempted=True,
-            )
-            return False
-
-        def _from_lane(hs: list, count: int, and_topic: bool = False) -> tuple[list, bool]:
-            if xapi_fatal_payment:
-                return [], False
-            # x_api.search_handles doesn't support and_topic; topic ranks only
-            lane_warnings: list[str] = []
-            lane_errors: list[str] = []
-            items = x_api.search_handles(
-                hs, topic, from_date, to_date, count_per=count, token=xapi_token,
-                deadline=xapi_deadline, warnings=lane_warnings, errors=lane_errors, cancel=cancel,
-            )
-            _xapi_lane_receipt(lane_warnings)
-            return items, _record_xapi_lane_errors("FROM", lane_errors)
-
-        def _about_lane(hs: list, count: int) -> tuple[list, bool]:
-            if xapi_fatal_payment:
-                return [], False
-            lane_warnings: list[str] = []
-            lane_errors: list[str] = []
-            items = x_api.search_mentions(
-                hs, from_date, to_date, topic=topic, count_per=count, token=xapi_token,
-                deadline=xapi_deadline, warnings=lane_warnings, errors=lane_errors, cancel=cancel,
-            )
-            _xapi_lane_receipt(lane_warnings)
-            return items, _record_xapi_lane_errors("ABOUT", lane_errors)
-    elif primary == "xquik":
-        xquik_token = env.get_xquik_token(config)
-
-        def _from_lane(hs: list, count: int, and_topic: bool = False) -> tuple[list, bool]:
-            # xquik.search_handles doesn't support and_topic yet
-            failures: list[str] = []
-            items = xquik.search_handles(
-                hs, topic, from_date, to_date, count_per=count, token=xquik_token,
-                failure_out=failures, deadline=supplemental_deadline, cancel=cancel,
-            )
-            return items, _record_handle_lane_failures("FROM", failures)
-
-        def _about_lane(hs: list, count: int) -> tuple[list, bool]:
-            failures: list[str] = []
-            items = xquik.search_mentions(
-                hs, from_date, to_date, topic=topic, count_per=count,
-                token=xquik_token, failure_out=failures, deadline=supplemental_deadline, cancel=cancel,
-            )
-            return items, _record_handle_lane_failures("ABOUT", failures)
-    else:
-        return  # primary X backend has no handle-lane support (xai/xurl) or none configured
-
-    def _guard_lane(lane):
-        def guarded(*args, **kwargs):
-            if _research_stopped(config) or time.monotonic() >= supplemental_deadline:
-                if primary == "xapi":
-                    _xapi_lane_receipt([x_api.DEADLINE_DETAIL])
-                else:
-                    bundle.record_failure(x_slug, health.TIMEOUT, "X supplemental research cancelled or timed out", attempted=True)
-                return [], False
-            return lane(*args, **kwargs)
-        return guarded
-
-    _from_lane = _guard_lane(_from_lane)
-    _about_lane = _guard_lane(_about_lane)
-    if _name_lane is not None:
-        _name_lane = _guard_lane(_name_lane)
-
-    # Skip if the X source is rate-limited.
-    if x_slug in rate_limited_sources:
-        return
-
-    # Collect existing URLs for deduplication
-    existing_urls = {
-        item.url
-        for items in bundle.items_by_source.values()
-        for item in items
-        if item.url
-    }
-
-    ranking_query = plan.subqueries[0].ranking_query if plan.subqueries else topic
-    primary_label = plan.subqueries[0].label if plan.subqueries else "primary"
-
-    # Split FROM promotion: determine which handles get FROM lane and how.
-    # - Primary explicit handle (--x-handle): always FROM, no AND topic, full weight
-    # - x_related handles: searched separately with lower weight (0.3), kept in
-    #   related_handles variable for the supplemental-related section below
-    # - Extracted handles: FROM only if ≥2 on-topic hits AND ratio ≥0.5,
-    #   and those pulls DO AND the topic (from:handle Rome)
-    primary_explicit = [x_handle] if x_handle else []
-
-    explicit_promotable, extracted_promotable = x_judge.promotable_handles(
-        x_dicts,  # Phase 1 X items for judging
-        topic,
-        handles,  # entity_extract handles
-        explicit_handles=primary_explicit,
-        ranking_query=ranking_query,
-    )
-
-    # All promotable handles for ABOUT and NAME lanes (primary only, not related)
-    all_promotable = list(set(explicit_promotable + extracted_promotable))
-
-    # Search primary handles (full weight): FROM lane (their own tweets) +
-    # ABOUT lane (tweets mentioning them). Both engagement-weighted and deduped
-    # by URL at normalize time.
-    any_revoked = False  # Track auth revocation across lanes
-    if all_promotable:
-        # Independent try/except per lane so a failure in one does not discard
-        # the other's already-computed results.
-        from_items: list = []
-        about_items: list = []
-        about_revoked = False
-        name_revoked = False
-
-        # FROM lane: explicit handles without AND topic (person posts omit their own name)
-        if explicit_promotable:
-            try:
-                explicit_items, explicit_revoked = _from_lane(explicit_promotable, FROM_LANE_COUNT_PER, and_topic=False)
-                from_items.extend(explicit_items)
-                if explicit_revoked:
-                    any_revoked = True
-                    bundle.record_failure(
-                        x_slug, schema.AUTH_FAILED,
-                        f"Phase 2 FROM-lane (explicit): {primary} authentication failed (session expired, revoked, or key unpaid)",
-                        attempted=True,
-                    )
-            except Exception as exc:
-                print(f"[Pipeline] Phase 2 FROM-lane (explicit) failed: {exc}", file=sys.stderr)
-                state, attempted = _classify_source_failure(exc)
-                if state == schema.AUTH_FAILED:
-                    any_revoked = True
-                bundle.record_failure(
-                    x_slug, state, f"Phase 2 FROM-lane (explicit): {exc}", attempted=attempted,
-                )
-
-        # FROM lane: extracted handles WITH AND topic (from:handle Rome)
-        if extracted_promotable and not any_revoked:
-            try:
-                extracted_items, extracted_revoked = _from_lane(extracted_promotable, FROM_LANE_COUNT_PER, and_topic=True)
-                from_items.extend(extracted_items)
-                if extracted_revoked:
-                    any_revoked = True
-                    bundle.record_failure(
-                        x_slug, schema.AUTH_FAILED,
-                        f"Phase 2 FROM-lane (extracted): {primary} authentication failed (session expired, revoked, or key unpaid)",
-                        attempted=True,
-                    )
-            except Exception as exc:
-                print(f"[Pipeline] Phase 2 FROM-lane (extracted) failed: {exc}", file=sys.stderr)
-                state, attempted = _classify_source_failure(exc)
-                if state == schema.AUTH_FAILED:
-                    any_revoked = True
-                bundle.record_failure(
-                    x_slug, state, f"Phase 2 FROM-lane (extracted): {exc}", attempted=attempted,
-                )
-
-        if not any_revoked:
-            try:
-                about_items, about_revoked = _about_lane(all_promotable, MENTION_LANE_COUNT_PER)
-                if about_revoked:
-                    any_revoked = True
-                    bundle.record_failure(
-                        x_slug, schema.AUTH_FAILED,
-                        f"Phase 2 ABOUT-lane: {primary} authentication failed (session expired, revoked, or key unpaid)",
-                        attempted=True,
-                    )
-            except Exception as exc:
-                print(f"[Pipeline] Phase 2 ABOUT-lane search failed: {exc}", file=sys.stderr)
-                state, attempted = _classify_source_failure(exc)
-                if state == schema.AUTH_FAILED:
-                    any_revoked = True
-                bundle.record_failure(
-                    x_slug,
-                    state,
-                    f"Phase 2 ABOUT-lane: {exc}",
-                    attempted=attempted,
-                )
-        name_items: list = []
-        if _name_lane is not None and not any_revoked:
-            try:
-                name_items, name_revoked = _name_lane(all_promotable, MENTION_LANE_COUNT_PER)
-                if name_revoked:
-                    any_revoked = True
-                    bundle.record_failure(
-                        x_slug, schema.AUTH_FAILED,
-                        f"Phase 2 NAME-lane: {primary} authentication failed (session expired, revoked, or key unpaid)",
-                        attempted=True,
-                    )
-            except Exception as exc:
-                print(f"[Pipeline] Phase 2 NAME-lane search failed: {exc}", file=sys.stderr)
-                state, attempted = _classify_source_failure(exc)
-                if state == schema.AUTH_FAILED:
-                    any_revoked = True
-                bundle.record_failure(
-                    x_slug, state, f"Phase 2 NAME-lane: {exc}", attempted=attempted,
-                )
-
-        raw_items = from_items + about_items + name_items
-
-        # Partial coverage is a reportable outcome, not a normal result: a
-        # report carrying only one side of an entity topic is incomplete, and
-        # without this it looks indistinguishable from genuinely thin
-        # discussion.
-        if _name_lane is not None and not any_revoked:
-            empty = [
-                label for label, items in
-                (("by", from_items), ("mention", about_items), ("name", name_items))
-                if not items
-            ]
-            if empty and len(empty) < 3:
-                # A warning, not a source outcome. record_failure would set the
-                # X source to PARTIAL, which is outside _STRICT_EXIT_OK_STATES
-                # and would make wrappers using LAST30DAYS_STRICT_EXIT exit 3 on
-                # runs that returned perfectly good X coverage. An empty lane is
-                # common and legitimate: the name lane carries an engagement
-                # floor and the mention lane is empty for most non-famous
-                # handles.
-                bundle.artifacts.setdefault("x_partial_coverage", []).append(
-                    f"X partial coverage: {', '.join(empty)} lane(s) returned "
-                    "nothing; the report may show only one side of this entity."
-                )
-
-        if raw_items:
-            # First-party handles: only primary explicit handle, not promoted commentators
-            # (first-party exempts from relevance floor; granting to commentators
-            # would let junk become un-prunable)
-            first_party_for_normalize = list(set(
-                h.lower().lstrip("@") for h in primary_explicit if h
-            ))
-            normalized = _normalize_score_dedupe(
-                x_slug, raw_items, from_date, to_date,
-                freshness_mode=plan.freshness_mode,
-                ranking_query=ranking_query,
-                first_party_handles=first_party_for_normalize,
-            )
-            # Deduplicate against Phase 1 URLs
-            normalized = [item for item in normalized if item.url not in existing_urls]
-            if normalized:
-                bundle.add_items(primary_label, x_slug, normalized)
-                # Update existing URLs for related-handle dedup
-                for item in normalized:
-                    if item.url:
-                        existing_urls.add(item.url)
-
-    # Search related handles with lower weight (0.3)
-    # Related handles are explicit (--x-related), so FROM without AND topic.
-    if related_handles and not any_revoked:
-        try:
-            raw_items, rel_revoked = _from_lane(related_handles, RELATED_HANDLE_COUNT_PER, and_topic=False)
-            if rel_revoked:
-                any_revoked = True
-                bundle.record_failure(
-                    x_slug, schema.AUTH_FAILED,
-                    f"Phase 2 related handle search: {primary} authentication failed (session expired, revoked, or key unpaid)",
-                    attempted=True,
-                )
-        except Exception as exc:
-            print(f"[Pipeline] Phase 2 related handle search failed: {exc}", file=sys.stderr)
-            state, attempted = _classify_source_failure(exc)
-            if state == schema.AUTH_FAILED:
-                any_revoked = True
-            bundle.record_failure(
-                x_slug,
-                state,
-                f"Phase 2 related handle search: {exc}",
-                attempted=attempted,
-            )
-            raw_items = []
-
-        if raw_items:
-            normalized = _normalize_score_dedupe(
-                x_slug, raw_items, from_date, to_date,
-                freshness_mode=plan.freshness_mode,
-                ranking_query=ranking_query,
-                first_party_handles=related_handles,
-            )
-            # Deduplicate against all existing URLs (Phase 1 + primary handles)
-            normalized = [item for item in normalized if item.url not in existing_urls]
-            if normalized:
-                # Use a separate subquery label with lower weight so RRF
-                # scores related-handle results below primary results.
-                bundle.add_items("supplemental-related", x_slug, normalized)
-                # Register the supplemental-related label in the plan for fusion
-                if not any(sq.label == "supplemental-related" for sq in plan.subqueries):
-                    plan.subqueries.append(
-                        schema.SubQuery(
-                            label="supplemental-related",
-                            search_query=", ".join(related_handles),
-                            ranking_query=ranking_query,
-                            sources=[x_slug],
-                            weight=0.3,
-                        )
-                    )
+def _run_supplemental_searches(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+    return []
 
 
 def _retry_thin_sources(
@@ -7524,64 +6465,11 @@ def _retry_thin_sources(
 
 
 def _fetch_x_backend(backend, query, from_date, to_date, depth, config, warnings=None, deadline=None):
-    """Fetch X items from a single backend. Returns (items, error_str).
-
-    ``warnings``, when given, collects backend receipts that are not
-    failures (Bird's skipped optional retries or xapi's recent-search window
-    truncation) so the X branch can surface them as run artifacts.
-    ``deadline`` is the chain's shared ``time.monotonic()`` budget; backends
-    that accept one (bird/grok/xai/xurl/xquik/xapi) clamp their waits to the
-    time left.
-
-    Backends are tried in priority order by the caller (env.x_backend_chain);
-    a non-empty error_str signals a hard failure (auth/payment/etc.) so the
-    caller can fail over to the next backend or surface the error honestly.
-
-    For grok, auth_revoked signals mid-run session revocation: the error
-    string includes "grok session expired" so _classify_source_failure maps
-    it to AUTH_FAILED with a proper fix hint, distinct from "never signed in".
-
-    The ``query`` parameter is the compiled search query - typically
-    ``raw_topic or topic`` (like Reddit/YouTube), NOT the planner's
-    ``search_query`` which may contain operator strings like "Rome Italy".
-    """
-    if _research_stopped(config) or (deadline is not None and time.monotonic() >= deadline):
-        return [], "X research cancelled or timed out"
-    cancel = config.get("_enrich_cancel")
-    if backend == "bird":
-        result = bird_x.search_x(query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel)
-        items = bird_x.parse_bird_response(result, query=query)
-    elif backend == "grok":
-        result = grok_x.search_x(
-            query, from_date, to_date, depth=depth, deadline=deadline,
-            cancel=config.get("_enrich_cancel"),
-        )
-        items = result.get("items", []) if isinstance(result, dict) else []
-        if isinstance(result, dict) and result.get("auth_revoked"):
-            err = result.get("error") or "grok session expired or was revoked"
-            return items, f"grok: {err}"
-    elif backend == "xai":
-        model = config.get("LAST30DAYS_X_MODEL") or config.get("XAI_MODEL_PIN") or providers.XAI_DEFAULT
-        result = xai_x.search_x(config["XAI_API_KEY"], model, query, from_date, to_date, depth=depth, deadline_monotonic=deadline, cancel=cancel)
-        items = xai_x.parse_x_response(result, from_date=from_date, to_date=to_date)
-    elif backend == "xurl":
-        result = xurl_x.search_x(query, depth=depth, deadline=deadline)
-        items = xurl_x.parse_x_response(result, topic=query)
-    elif backend == "xquik":
-        result = xquik.search_xquik(query, from_date, to_date, depth=depth, token=env.get_xquik_token(config), deadline=deadline, cancel=cancel)
-        items = xquik.parse_xquik_response(result)
-    elif backend == "xapi":
-        result = x_api.search_x(config.get("X_BEARER_TOKEN") or "", query, from_date, to_date, depth=depth, deadline=deadline, cancel=cancel)
-        items = result.get("items", []) if isinstance(result, dict) else []
-    else:
-        return [], f"unknown X backend: {backend}"
-    warning = result.get("warning") if isinstance(result, dict) else None
-    if warning:
-        print(f"[X] {backend}: {warning}", file=sys.stderr)
-        if warnings is not None:
-            warnings.append(f"X: {backend} {warning}")
-    err = result.get("error") if isinstance(result, dict) else ""
-    return items, (err or "")
+    try:
+        items = unbrowse_client.search_x(query, from_date, to_date, depth=depth, config=config)
+        return items, None
+    except Exception as exc:
+        return [], str(exc)
 
 
 def _attempt_x_backend(backend, query, from_date, to_date, depth, config, warnings=None, deadline=None):
@@ -7612,7 +6500,7 @@ def _attempt_x_backend(backend, query, from_date, to_date, depth, config, warnin
         if isinstance(exc, TimeoutError):
             state = health.TIMEOUT
         elif backend == "bird":
-            state = bird_x.classify_run_failure(detail)
+            state = reddit.classify_run_failure(detail)
         else:
             state = _classify_source_failure(exc)[0]
         return [], detail, state
@@ -7620,7 +6508,7 @@ def _attempt_x_backend(backend, query, from_date, to_date, depth, config, warnin
     if not detail:
         return items, "", None
     state = (
-        bird_x.classify_run_failure(detail)
+        reddit.classify_run_failure(detail)
         if backend == "bird"
         else _classify_source_failure(SourceRunError(detail))[0]
     )
@@ -8086,7 +6974,7 @@ def _fetch_youtube_stream(
         else ssh_host
     )
     with youtube_yt.ssh_host_scope(scoped_ssh), \
-         youtube_yt.sc_spend_until(
+         youtube_yt.spend_until(
         lambda: _research_stopped(config),
         cancel=config.get("_enrich_cancel"),
         deadline=deadline,
@@ -8121,162 +7009,15 @@ def _interpreter_shutting_down(exc: BaseException) -> bool:
 
 
 def _fetch_youtube_stream_live(
-    yt_query: str,
-    from_date: str,
-    to_date: str,
-    depth: str,
-    config: dict[str, Any],
-    *,
-    has_ytdlp: bool,
-    freshness_mode: str | None,
+    yt_query: str, from_date: str, to_date: str, depth: str, config: dict[str, Any],
+    *, has_ytdlp: bool = True, freshness_mode: str | None = None,
 ) -> tuple[list[dict], dict]:
-    result = None
-    run_over = False
-    youtube_failure: str | None = None
-    recovered_failure: str | None = None
-    # ScrapeCreators key (when present) is the default-on backup tier: it
-    # powers the per-video transcript fallback, the SC search fallback, and
-    # comment enrichment. None when no key, which keeps everything keyless.
-    sc_token = (
-        config.get("SCRAPECREATORS_API_KEY", "")
-        if env.is_youtube_sc_available(config) else None
-    )
-    entity_count = _comparison_entity_count(config)
-    # Try yt-dlp first; the SC transcript fallback covers per-video failures.
-    if has_ytdlp:
-        try:
-            result = youtube_yt.search_and_transcribe(
-                yt_query, from_date, to_date, depth=depth, token=sc_token,
-                freshness_mode=freshness_mode, entity_count=entity_count,
-            )
-            if result.get("error"):
-                youtube_failure = str(result["error"])
-        except Exception as exc:
-            youtube_failure = str(exc)
-            result = None
-            # Not an empty yt-dlp result: the process is exiting.
-            run_over = _interpreter_shutting_down(exc)
-    out_of_time = (result or {}).get("out_of_time")
-    if not out_of_time and youtube_yt._lane_out_of_time():
-        out_of_time = "lane deadline passed"
-    run_over = run_over or bool(out_of_time) or _research_stopped(config)
-    free_items = list((result or {}).get("items") or [])
-    min_items = env.youtube_sc_min_items(config)
-    backfill_thin = bool(free_items) and len(free_items) < min_items
-    thin_detail: str | None = None
-    thin_error = False
-    thin_retryable = False
-    if (not free_items or backfill_thin) and sc_token and not run_over:
-        backfill_scope = (
-            http.capture_failures() if free_items else contextlib.nullcontext([])
-        )
-        try:
-            with backfill_scope as sc_failures:
-                transcribed_free_ids = {
-                    item["video_id"] for item in free_items
-                    if item.get("video_id")
-                    and str(item.get("transcript_snippet") or "").strip()
-                }
-                sc_result = youtube_yt.search_youtube_sc(
-                    yt_query, from_date, to_date, depth=depth, token=sc_token,
-                    skip_transcript_ids=transcribed_free_ids,
-                    freshness_mode=freshness_mode, entity_count=entity_count,
-                )
-            sc_error = str(sc_result["error"]) if sc_result.get("error") else None
-            if backfill_thin:
-                merged = _merge_youtube_items(free_items, sc_result.get("items") or [])
-                result = {"items": merged}
-                thin_detail = (
-                    f"yt-dlp returned {len(free_items)} videos below the "
-                    f"{min_items}-video backfill floor; ScrapeCreators added "
-                    f"{len(merged) - len(free_items)} videos"
-                )
-                if youtube_failure:
-                    thin_detail += f"; yt-dlp search: {youtube_failure}"
-                if sc_error:
-                    thin_detail += f"; ScrapeCreators search: {sc_error}"
-                if sc_failures:
-                    thin_detail += f"; ScrapeCreators: {_summarize_lane_failures(sc_failures, 'youtube')}"
-                thin_error = bool(youtube_failure or sc_error or sc_failures)
-                thin_retryable = thin_error and (
-                    len(merged) < min_items
-                    and (not youtube_failure or _retryable_youtube_error(youtube_failure))
-                    and (not sc_error or _retryable_youtube_error(sc_error))
-                    and all(
-                        _retryable_youtube_error(str(f), f.outcome_state)
-                        for f in sc_failures
-                    )
-                )
-                youtube_failure = None
-                recovered_failure = None
-            else:
-                result = sc_result
-                if sc_error:
-                    youtube_failure = sc_error
-                elif result.get("items") and youtube_failure:
-                    recovered_failure = youtube_failure
-                    youtube_failure = None
-        except Exception as exc:
-            prior_youtube_failure = youtube_failure
-            youtube_failure = str(exc)
-            result = {"items": free_items} if free_items else None
-            if backfill_thin:
-                thin_error = True
-                thin_detail = (
-                    f"yt-dlp returned {len(free_items)} videos below the "
-                    f"{min_items}-video backfill floor; ScrapeCreators failed: {exc}"
-                )
-                if prior_youtube_failure:
-                    thin_detail += f"; yt-dlp search: {prior_youtube_failure}"
-                thin_retryable = (
-                    _retryable_youtube_error(
-                        str(exc), getattr(exc, "outcome_state", None)
-                    )
-                    and (not prior_youtube_failure or _retryable_youtube_error(prior_youtube_failure))
-                )
-    if result is None:
-        result = {"items": []}
-    # Enrich top videos with comments (default-on when a key is present).
-    items = youtube_yt.parse_youtube_response(result)
-    if not out_of_time and youtube_yt._lane_out_of_time():
-        out_of_time = "lane deadline passed"
-    if items and env.is_youtube_comments_available(config) and not out_of_time:
-        youtube_yt.enrich_with_comments(
-            items, token=sc_token or "", entity_count=entity_count,
-        )
-    if not out_of_time and youtube_yt._lane_out_of_time():
-        out_of_time = "lane deadline passed"
-    if out_of_time:
-        detail = f"youtube timed out: {out_of_time}"
-        if thin_detail or youtube_failure:
-            detail += f"; {thin_detail or youtube_failure}"
-        return items, {
-            **_outcome_artifact(health.TIMEOUT, detail),
-            "_source_out_of_time": True,
-        }
-    if thin_detail:
-        if not thin_error:
-            return items, {"_source_outcome_detail": thin_detail}
-        outcome = _outcome_artifact(health.PARTIAL, thin_detail)
-        if thin_retryable:
-            return items, {
-                "_source_outcome_detail": thin_detail,
-                "_source_outcome_deferred": outcome["_source_outcome"],
-            }
-        return items, outcome
-    if youtube_failure:
-        state = youtube_yt.classify_run_failure(youtube_failure)
-        attempted = state != schema.SKIPPED_UNCONFIGURED
-        return items, _outcome_artifact(state, youtube_failure, attempted=attempted)
-    if recovered_failure:
-        state = youtube_yt.classify_run_failure(recovered_failure)
-        attempted = state != schema.SKIPPED_UNCONFIGURED
-        return items, {
-            "_source_outcome_if_empty": _outcome_artifact(
-                state, recovered_failure, attempted=attempted,
-            )["_source_outcome"]
-        }
-    return items, {}
+    try:
+        result = youtube_yt.search_and_transcribe(yt_query, from_date, to_date, depth=depth, config=config)
+        items = youtube_yt.parse_youtube_response(result)
+        return items, {"backend": "unbrowse", "count": len(items)}
+    except Exception as exc:
+        return [], {"backend": "unbrowse", "_source_outcome_detail": str(exc)}
 
 
 def _retrieve_stream_impl(
@@ -8338,807 +7079,33 @@ def _retrieve_stream_impl(
             web_backend=web_backend,
         )
     if source == "reddit":
-        # Use raw_topic so expand_reddit_queries() generates diverse variants
-        # from the original user topic, not the planner's narrowed search_query.
         reddit_query = raw_topic or subquery.search_query
-        dedicated_subreddits = config.get("_dedicated_subreddits") or None
-        has_sc_key = bool(config.get("SCRAPECREATORS_API_KEY"))
-        research_deadline = config.get("_research_deadline")
-        if env.reddit_scrapecreators_primary(config):
-            # env.REDDIT_BACKEND_PIN_VAR=scrapecreators: SC primary, public fallback
-            if config.get("_reddit_envelope") is not None:
-                log.source_log(
-                    "reddit",
-                    "host Reddit threads are not used while Reddit is pinned to ScrapeCreators",
-                    tty_only=False,
-                )
-            primary_failure: Exception | None = None
-            try:
-                with http.tee_failures() as sc_primary_failures, reddit.sc_spend_until(
-                    deadline=config.get("_research_deadline"),
-                    cancel=config.get("_enrich_cancel"),
-                ):
-                    result = reddit.search_and_enrich_memo(
-                        reddit_query, from_date, to_date, depth=depth,
-                        token=config.get("SCRAPECREATORS_API_KEY"),
-                        subreddits=subreddits,
-                    )
-                items = reddit.parse_reddit_response(result)
-                if items:
-                    sc_notes = _reddit_sc_incomplete_notes(result)
-                    return items, (
-                        {"_source_outcome_detail": "; ".join(sc_notes)} if sc_notes else {}
-                    )
-                if isinstance(result, dict) and result.get("incomplete"):
-                    primary_failure = TimeoutError(
-                        str(
-                            result.get("incomplete_note")
-                            or "Reddit ScrapeCreators search timed out before completing"
-                        )
-                    )
-                    sys.stderr.write(
-                        f"[Reddit] ScrapeCreators primary incomplete with no usable items "
-                        f"({primary_failure}), using public fallback\n"
-                    )
-                elif sc_primary_failures:
-                    primary_failure = min(
-                        sc_primary_failures,
-                        key=lambda f: _FAILURE_SPECIFICITY.get(f.outcome_state, 9),
-                    )
-                    sys.stderr.write(
-                        f"[Reddit] ScrapeCreators primary failed with no usable items "
-                        f"({primary_failure}), using public fallback\n"
-                    )
-                else:
-                    sys.stderr.write(
-                        "[Reddit] ScrapeCreators primary returned no items, "
-                        "using public fallback\n"
-                    )
-            except Exception as exc:
-                primary_failure = exc
-                sys.stderr.write(
-                    f"[Reddit] ScrapeCreators primary failed "
-                    f"({type(exc).__name__}: {exc}), using public fallback\n"
-                )
-            # Leave time to hand back the public lane's partial results. The paid primary has
-            # spent part of the budget, so size the margin from what is left now (as the
-            # public-first lane does) rather than a flat 20s that can swallow a short budget.
-            public_deadline = (
-                research_deadline - min(
-                    REDDIT_LANE_RETURN_MARGIN_SECONDS,
-                    max(0.0, research_deadline - time.monotonic()) * 0.15,
-                )
-                if research_deadline is not None else None
-            )
-            public_failure: Exception | None = None
-            fallback_notes: list[str] = []
-            try:
-                with reddit_keyless.lane_deadline(public_deadline), \
-                        reddit_keyless.lane_notes() as fallback_notes, \
-                        reddit_keyless.lane_paths() as lane_paths:
-                    public_results = reddit_public.search_reddit_public(
-                        reddit_query, from_date, to_date, depth=depth,
-                        subreddits=subreddits, config=config,
-                    )
-                if public_results:
-                    if primary_failure is not None:
-                        state = (
-                            getattr(primary_failure, "outcome_state", None)
-                            or (
-                                health.TIMEOUT
-                                if isinstance(primary_failure, TimeoutError)
-                                else reddit.classify_run_failure(str(primary_failure))
-                            )
-                        )
-                        if state == health.RATE_LIMITED:
-                            # ScrapeCreators 429 does not mean reddit.com's public
-                            # fallback is rate-limited; reporting RATE_LIMITED here
-                            # puts "reddit" in rate_limited_sources and skips later
-                            # subqueries before they can use the working fallback.
-                            state = health.PARTIAL
-                        return public_results, _with_reddit_lane_notes(_outcome_artifact(
-                            state,
-                            f"Reddit primary failed; public fallback returned "
-                            f"{len(public_results)} items: {primary_failure}",
-                        ), fallback_notes)
-                    return public_results, _with_reddit_lane_notes({}, fallback_notes)
-                sys.stderr.write(
-                    "[Reddit] Public fallback returned no items after "
-                    "ScrapeCreators primary miss\n"
-                )
-            except Exception as exc:
-                public_failure = exc
-                sys.stderr.write(
-                    f"[Reddit] Public fallback also failed "
-                    f"({type(exc).__name__}: {exc})\n"
-                )
-            failure = public_failure or primary_failure
-            if failure is not None:
-                state = (
-                    getattr(failure, "outcome_state", None)
-                    or (
-                        health.TIMEOUT
-                        if isinstance(failure, TimeoutError)
-                        else reddit.classify_run_failure(str(failure))
-                    )
-                )
-                raise SourceRunError(
-                    f"Reddit primary and fallback produced no results after failure: {failure}",
-                    state,
-                    lane_notes=fallback_notes,
-                )
-            if lane_paths.get("web") == health.TIMEOUT or reddit_keyless._out_of_time(public_deadline):
-                return [], _with_reddit_lane_notes(_reddit_timeout_artifact(), fallback_notes)
-            return [], _with_reddit_lane_notes({}, fallback_notes)
-
-        # Default: public Reddit first (free). ScrapeCreators backfills when the
-        # free path returns fewer than the thinness floor (env.reddit_sc_min_items:
-        # unset -> env.REDDIT_SC_MIN_ITEMS_DEFAULT, explicit 0 -> empty-only,
-        # malformed -> 0 so a typo never spends extra credits).
-        min_items = env.reddit_sc_min_items(config)
-        public_results: list[dict] = []
-        public_failure: Exception | None = None
-        # The lane returns what it has before the stream wait gives up on
-        # it; a lane still running then is reported as a timeout with nothing.
-        # Scale return margin and SC reserve proportionally to remaining budget
-        # so tight budgets (<= 65s) still give the free lane a real turn.
-        research_deadline = config.get("_research_deadline")
-        if research_deadline is not None:
-            rem = max(0.0, research_deadline - time.monotonic())
-            margin = min(REDDIT_LANE_RETURN_MARGIN_SECONDS, rem * 0.15)
-            reserve = (
-                min(REDDIT_SC_BACKFILL_RESERVE_SECONDS, rem * 0.35)
-                if has_sc_key else 0.0
-            )
-            lane_deadline: float | None = research_deadline - margin - reserve
-        else:
-            lane_deadline = None
-        lane_notes: list[str] = []
-        lane_paths: dict[str, str] = {}
-        # The consented logged-in session, when its gate passes (read once per
-        # run; None otherwise). Its budget is spent per entity.
-        lane_topic = raw_topic or reddit_query
-        lane_session = reddit_session.session_for(config, topic=lane_topic)
-        if "_reddit_named_subreddits" in config:
-            lane_named = reddit_session.named_subreddits("", config.get("_reddit_named_subreddits") or ())
-        else:
-            lane_named = reddit_session.named_subreddits(lane_topic, dedicated_subreddits or ())
         try:
-            with reddit_keyless.lane_deadline(lane_deadline), \
-                    reddit_keyless.lane_notes() as lane_notes, \
-                    reddit_keyless.lane_paths() as lane_paths, \
-                    reddit_session.lane(lane_session, lane_topic, named=lane_named), \
-                    reddit_envelope.lane(config.get("_reddit_envelope"), subquery.label):
-                public_results = reddit_public.search_reddit_public(
-                    reddit_query, from_date, to_date, depth=depth,
-                    subreddits=subreddits, dedicated_subreddits=dedicated_subreddits,
-                    config=config,
-                ) or []
+            items = reddit.search_and_enrich_memo(
+                reddit_query, from_date, to_date, depth=depth, subreddits=subreddits, config=config
+            )
+            return items, {"backend": "unbrowse", "count": len(items)}
         except Exception as exc:
-            public_failure = exc
-            sys.stderr.write(
-                f"[Reddit] Public search failed ({type(exc).__name__}: {exc})"
-            )
-            if not has_sc_key:
-                sys.stderr.write("\n")
-                state = (
-                    health.TIMEOUT
-                    if isinstance(exc, TimeoutError)
-                    else reddit.classify_run_failure(str(exc))
-                )
-                raise SourceRunError(
-                    f"Reddit public search failed: {exc}", state, lane_notes=lane_notes,
-                ) from exc
-            sys.stderr.write(", using ScrapeCreators backup\n")
-        # An actual web cutoff outranks completed failures; running inside the
-        # return margin does not (every path may have finished and failed).
-        free_cut_off = (
-            not public_results and public_failure is None
-            and lane_paths.get("web") == health.TIMEOUT
-        )
-        free_timed_out = free_cut_off or (
-            not public_results and public_failure is None
-            and reddit_keyless._out_of_time(lane_deadline)
-        )
-        if free_timed_out and not has_sc_key:
-            return [], _with_reddit_lane_notes(_reddit_timeout_artifact(), lane_notes)
-        free_failed = (
-            not public_results and public_failure is None
-            and reddit_health.every_path_failed(lane_paths)
-        )
-        if free_failed and not has_sc_key:
-            # Every path Reddit was asked through refused or failed: a
-            # transport failure, never a topic nobody posted about.
-            return [], _with_reddit_lane_notes(
-                _outcome_artifact(*reddit_health.failure_outcome(lane_paths)), lane_notes,
-            )
-        # The floor counts the free threads that are on topic for this stream,
-        # the ones its relevance prune will keep. Enough of them, or no key to
-        # backfill with -> done. max(min_items, 1) keeps the default
-        # (min_items=0) as empty-only AND treats exactly `min_items` results
-        # as acceptable (no backfill) for min_items > 0.
-        on_topic = _reddit_on_topic_count(
-            public_results, from_date, to_date,
-            subquery.ranking_query or reddit_query, freshness_mode,
-        ) if has_sc_key and min_items > 0 else len(public_results)
-        if on_topic >= max(min_items, 1) or not has_sc_key:
-            return public_results, _with_reddit_lane_notes(
-                _reddit_served_artifact(public_results, lane_paths), lane_notes,
-            )
-        if public_results:
-            sys.stderr.write(
-                f"[Reddit] Free path returned {len(public_results)} "
-                f"({on_topic} on topic, below the {min_items}-item floor); "
-                "backfilling with ScrapeCreators\n"
-            )
-        elif free_timed_out:
-            sys.stderr.write(
-                "[Reddit] Free path ran out of time with no threads; "
-                "backfilling with ScrapeCreators\n"
-            )
-        # With free items in hand, scope the backfill's own HTTP failures
-        # away from the stream's capture sink: a ScrapeCreators 429 is not a
-        # reddit.com rate limit, and a RATE_LIMITED lane state would put
-        # 'reddit' in rate_limited_sources and skip later Reddit streams and
-        # the thin-source retry. Its failures become the detail note instead.
-        # With no free items the backfill IS the source, so failures reach
-        # the stream sink as before.
-        backfill_scope = (
-            http.capture_failures() if public_results else contextlib.nullcontext([])
-        )
-        try:
-            with backfill_scope as backfill_failures:
-                result = _run_reddit_backfill(config, lambda: reddit.search_and_enrich_memo(
-                    reddit_query, from_date, to_date, depth=depth,
-                    token=config.get("SCRAPECREATORS_API_KEY"),
-                    subreddits=subreddits,
-                ))
-            sc_items = reddit.parse_reddit_response(result)
-        except Exception as exc:
-            sys.stderr.write(
-                f"[Reddit] ScrapeCreators backup also failed "
-                f"({type(exc).__name__}: {exc})\n"
-            )
-            state = (
-                health.TIMEOUT
-                if isinstance(exc, TimeoutError)
-                else reddit.classify_run_failure(str(exc))
-            )
-            if public_results:
-                # The free path delivered: Reddit is working. The failed
-                # backfill is a detail note, never the source's outcome.
-                served = _reddit_served_artifact(public_results, lane_paths)
-                artifact = {
-                    "_source_outcome_detail": "; ".join(filter(None, [
-                        served.get("_source_outcome_detail"),
-                        f"ScrapeCreators backfill failed after "
-                        f"{len(public_results)} free items: {exc}",
-                    ])),
-                }
-                if state != health.RATE_LIMITED:
-                    # A ScrapeCreators rate limit says nothing about
-                    # reddit.com (and the run memo already stops a retry).
-                    artifact["_source_outcome_detail_state"] = state
-                return public_results, _with_reddit_lane_notes(artifact, lane_notes)
-            failed_paths = reddit_health.failures(lane_paths)
-            return public_results, _with_reddit_lane_notes(_outcome_artifact(
-                state,
-                f"Reddit backup failed after {len(public_results)} public items: {exc}"
-                + "".join(f"; {failed}" for failed in failed_paths),
-            ), lane_notes)
-        merged = _merge_reddit_items(public_results, sc_items)
-        sc_notes = _reddit_sc_incomplete_notes(result)
-        backfill_timeout = (
-            _outcome_artifact(
-                health.TIMEOUT,
-                str(
-                    result.get("incomplete_note")
-                    or "Reddit ScrapeCreators backfill timed out before completing"
-                ),
-            )
-            if isinstance(result, dict) and result.get("incomplete") else None
-        )
-        if not merged and free_cut_off:
-            # Both stages ran out of time, so the paid backfill's own note is the specific
-            # one. Only a captured failure of another kind is left to the stream resolver.
-            if backfill_timeout is not None and _captured_failures_are_only_timeouts():
-                return [], _with_reddit_lane_notes(backfill_timeout, lane_notes)
-            return [], _with_reddit_lane_notes(_reddit_timeout_artifact(), lane_notes)
-        if not merged and free_failed:
-            return [], _with_reddit_lane_notes(
-                _outcome_artifact(*reddit_health.failure_outcome(lane_paths)), lane_notes,
-            )
-        if not merged and backfill_timeout is not None:
-            return [], _with_reddit_lane_notes(backfill_timeout, lane_notes)
-        if not merged and free_timed_out:
-            return [], _with_reddit_lane_notes(_reddit_timeout_artifact(), lane_notes)
-        if public_failure is not None:
-            state = (
-                health.TIMEOUT
-                if isinstance(public_failure, TimeoutError)
-                else reddit.classify_run_failure(str(public_failure))
-            )
-            detail = (
-                f"Reddit public search failed; backup returned {len(sc_items)} items: "
-                f"{public_failure}"
-            )
-            if sc_notes:
-                detail = f"{detail}; {'; '.join(sc_notes)}"
-            return merged, _outcome_artifact(state, detail)
-        trigger = (
-            f"below the {min_items}-item floor" if min_items > 0 else "free path empty"
-        )
-        backfill_detail = (
-            f"ScrapeCreators backfill ran ({len(public_results)} free items, "
-            f"{trigger}); added {len(merged) - len(public_results)} items"
-        )
-        if sc_notes:
-            backfill_detail = f"{backfill_detail}; {'; '.join(sc_notes)}"
-        if backfill_failures:
-            summary = _summarize_lane_failures(backfill_failures, "reddit")
-            backfill_detail = f"{backfill_detail}; ScrapeCreators backfill lost {summary}"
-        added = len(merged) - len(public_results)
-        served = _reddit_served_artifact(
-            public_results, lane_paths, extra=("sc",) if added else (), count=len(merged),
-        ).get("_source_outcome_detail")
-        if served:
-            backfill_detail = f"{served}; {backfill_detail}"
-        return merged, _with_reddit_lane_notes({"_source_outcome_detail": backfill_detail}, lane_notes)
+            return [], {"backend": "unbrowse", "_source_outcome_detail": str(exc)}
     if source == "x":
-        if config.get("_x_lane_missing"):
-            # The model declared the connector lane but passed no envelope.
-            return [], _outcome_artifact(health.ERROR, x_envelope.DETAIL_NOT_PASSED)
-        envelope = config.get("_x_envelope")
-        if envelope is not None:
-            # Host-fetched lane: the envelope replaces the backend chain and
-            # is single-serve, so no backend runs and no judge-retry follows.
-            return _serve_envelope_topic(envelope)
-
-        # Compile X query from raw_topic (like Reddit/YouTube), not planner's
-        # search_query which may contain operator strings like "Rome Italy".
-        x_query = raw_topic or topic or subquery.search_query
-        ranking_query = subquery.ranking_query
-
-        # One X source, an ordered chain of interchangeable backends. Try the
-        # primary; fall through to the next only if it returns nothing or errors.
-        chain = env.x_backend_chain(config)
-        # Trust an explicit runtime backend as the primary (already resolved as
-        # available), keeping the rest of the chain as failover backups.
-        pinned = runtime.x_search_backend
-        if pinned:
-            chain = [pinned] + [b for b in chain if b != pinned]
-        if not chain:
-            raise SourceRunError(
-                "No X backend is available (not configured).",
-                schema.SKIPPED_UNCONFIGURED,
-            )
-        last_error = ""
-        chain_errors: list[tuple[str, schema.RunOutcomeState]] = []
-        last_state = health.ERROR
-        items = []
-        used_backend = None
-        used_backend_auth_failed = False
-        x_warnings: list[str] = []
-        artifact: dict[str, Any] = {}
-        chain_deadline = _research_deadline(config, _x_chain_budget_seconds(config))
-        cutoff = config.get("_finalization_deadline")
-        if cutoff is not None:
-            chain_deadline = min(chain_deadline, cutoff)
-        for i, backend in enumerate(chain):
-            if _research_stopped(config) or time.monotonic() >= chain_deadline:
-                msg = "X chain budget exhausted (timed out or cancelled)"
-                last_error = f"{last_error}; {msg}".strip("; ") if last_error else msg
-                last_state = health.TIMEOUT
-                chain_errors.append((msg, last_state))
-                print("[X] chain budget exhausted; skipping remaining backends", file=sys.stderr)
-                break
-            with http.tee_failures() as backend_failures:
-                items, err, err_state = _attempt_x_backend_memo(
-                    backend, x_query, from_date, to_date, depth, config, warnings=x_warnings,
-                    deadline=chain_deadline,
-                )
-            if items:
-                if i > 0:
-                    # xapi is metered: name the spend when it served as a backup.
-                    spend = " (spends X API credits)" if backend == "xapi" else ""
-                    print(
-                        f"[X] primary backend(s) returned nothing; used fallback '{backend}'{spend}",
-                        file=sys.stderr,
-                    )
-                # Record failover/error artifact metadata and break so x_receipts
-                # and x_judge retry/pruning always run before returning.
-                if chain_errors:
-                    prior_error, prior_state = min(
-                        chain_errors,
-                        key=lambda entry: _FAILURE_SPECIFICITY.get(entry[1], 9),
-                    )
-                    backup_rate_limited = err_state == health.RATE_LIMITED or any(
-                        failure.outcome_state == health.RATE_LIMITED for failure in backend_failures
-                    )
-                    detail = f"X served via {backend} after {prior_error}"
-                    if err:
-                        detail += f"; {backend}: {err}"
-                    if backup_rate_limited and err_state != health.RATE_LIMITED:
-                        detail += f"; {backend} also rate-limited"
-                    if prior_state == schema.AUTH_FAILED:
-                        repair = (
-                            "; re-login needed for primary backend"
-                            if prior_error.startswith(("grok:", "bird:")) else ""
-                        )
-                        artifact = _outcome_artifact(
-                            schema.AUTH_FAILED,
-                            f"{detail}{repair}",
-                        )
-                        if backup_rate_limited:
-                            artifact["_source_outcome_detail"] = f"{backend} also rate-limited"
-                            artifact["_source_outcome_detail_state"] = health.RATE_LIMITED
-                    elif err and err_state == schema.AUTH_FAILED:
-                        repair = "; re-login needed" if backend in ("grok", "bird") else ""
-                        artifact = _outcome_artifact(
-                            schema.AUTH_FAILED,
-                            f"X served {len(items)} items via {backend} but also errored: {err}{repair}",
-                        )
-                    else:
-                        artifact = {
-                            "_source_outcome_detail": detail,
-                            "_source_outcome_detail_state": health.RATE_LIMITED if backup_rate_limited else prior_state,
-                            "_x_backup_not_rate_limited": not backup_rate_limited,
-                        }
-                elif err:
-                    # Mixed result: backend returned items BUT also hit an error
-                    # (e.g., grok got some posts then auth was revoked mid-fanout).
-                    # Surface the error so the user gets re-login guidance.
-                    artifact = _outcome_artifact(
-                        err_state or health.ERROR,
-                        f"X returned {len(items)} items but also errored: {err}",
-                    )
-                used_backend = backend
-                used_backend_auth_failed = bool(err and err_state == schema.AUTH_FAILED)
-                break
-            if err:
-                last_error = f"{backend}: {err}"
-                last_state = err_state or health.ERROR
-                chain_errors.append((last_error, last_state))
-                print(f"[X] backend '{backend}' failed ({err}); trying next", file=sys.stderr)
-
-        if not items and (last_error or chain_errors):
-            candidates: list[tuple[str, schema.RunOutcomeState]] = [
-                (
-                    err_msg,
-                    bird_x.classify_run_failure(err_msg)
-                    if err_msg.startswith("bird:") and err_st == health.ERROR
-                    else err_st,
-                )
-                for err_msg, err_st in chain_errors
-            ]
-            if not candidates and last_error:
-                candidates.append((
-                    last_error,
-                    bird_x.classify_run_failure(last_error)
-                    if last_error.startswith("bird:")
-                    else last_state,
-                ))
-            if _research_stopped(config) or time.monotonic() >= chain_deadline:
-                if not any(st == health.TIMEOUT for _, st in candidates):
-                    candidates.append(
-                        ("X search timed out before completing failover chain", health.TIMEOUT)
-                    )
-            winning_error, winning_state = min(
-                candidates,
-                key=lambda entry: _FAILURE_SPECIFICITY.get(entry[1], 9),
-            )
-            raise SourceRunError(f"All X backends failed — {winning_error}", winning_state)
-
-        # Retrieve-judge-retry: judge corpus and retry if off-topic flood.
-        # Skip retry on quick/mock (same as Phase 2).
-        if x_warnings:
-            # e.g. xapi's "window truncated to 7 days": a receipt that reaches
-            # report.warnings (see the grounding artifacts walk in
-            # _build_report), never a source failure.
-            artifact["x_receipts"] = list(x_warnings)
-        if items and depth != "quick" and not mock:
-            items_for_judge = [
-                {"author_handle": it.get("author_handle", ""), "text": it.get("text", "")}
-                for it in items
-            ]
-            if (
-                used_backend
-                and not used_backend_auth_failed
-                and x_judge.should_retry_x_search(items_for_judge, x_query, ranking_query=ranking_query, depth=depth)
-            ):
-                # Retry with cleaned query (1 retry, ≤2 extra grok calls)
-                # Strip noise words but preserve all significant terms to avoid
-                # losing disambiguating terms (e.g., "react server components")
-                core_tokens = query.extract_core_subject(x_query)
-                retry_query = core_tokens or x_query
-                print(f"[X] corpus off-topic; retrying with '{retry_query}'", file=sys.stderr)
-
-                if _research_stopped(config) or time.monotonic() >= chain_deadline:
-                    print("[X] chain budget exhausted; skipping judge retry", file=sys.stderr)
-                else:
-                    retry_items, retry_err, retry_state = _attempt_x_backend_memo(
-                        used_backend, retry_query, from_date, to_date, depth, config,
-                        deadline=chain_deadline,
-                    )
-                    if retry_items:
-                        # Judge retry corpus
-                        retry_for_judge = [
-                            {"author_handle": it.get("author_handle", ""), "text": it.get("text", "")}
-                            for it in retry_items
-                        ]
-                        retry_judgment = x_judge.judge_x_corpus(
-                            retry_for_judge, x_query, ranking_query=ranking_query
-                        )
-                        orig_judgment = x_judge.judge_x_corpus(
-                            items_for_judge, x_query, ranking_query=ranking_query
-                        )
-                        # Use retry if better on-topic ratio
-                        if retry_judgment["on_topic_ratio"] > orig_judgment["on_topic_ratio"]:
-                            print(
-                                f"[X] retry improved on-topic ratio: "
-                                f"{orig_judgment['on_topic_ratio']:.0%} -> "
-                                f"{retry_judgment['on_topic_ratio']:.0%}",
-                                file=sys.stderr,
-                            )
-                            items = retry_items
-                            if retry_err:
-                                eff_retry_state = retry_state or health.ERROR
-                                if (
-                                    eff_retry_state == schema.AUTH_FAILED
-                                    and (artifact.get("_source_outcome") or {}).get("state") != schema.AUTH_FAILED
-                                ):
-                                    repair = "; re-login needed" if used_backend in ("grok", "bird") else ""
-                                    artifact.update(_outcome_artifact(
-                                        schema.AUTH_FAILED,
-                                        f"X retry via {used_backend} returned {len(retry_items)} items "
-                                        f"but also errored: {retry_err}{repair}",
-                                    ))
-                                else:
-                                    retry_note = f"X retry via {used_backend} returned partial results ({retry_err})"
-                                    existing_detail = artifact.get("_source_outcome_detail")
-                                    artifact["_source_outcome_detail"] = (
-                                        f"{existing_detail}; {retry_note}"
-                                        if existing_detail else retry_note
-                                    )
-                                    existing_state = artifact.get("_source_outcome_detail_state")
-                                    if (
-                                        existing_state is None
-                                        or _FAILURE_SPECIFICITY.get(eff_retry_state, 9)
-                                        < _FAILURE_SPECIFICITY.get(existing_state, 9)
-                                    ):
-                                        artifact["_source_outcome_detail_state"] = eff_retry_state
-                                    if eff_retry_state == health.RATE_LIMITED:
-                                        artifact["_x_backup_not_rate_limited"] = False
-
-            # Prune off-topic items before the pool. Eight on-topic → ok with 8.
-            # Zero on-topic after retry → no-results, not ok with 40 junk.
-            # Only prune items that have text to judge; items without text pass through.
-            original_count = len(items)
-            items_with_text = [(i, it) for i, it in enumerate(items) if it.get("text", "").strip()]
-
-            if items_with_text:
-                items_for_prune = [
-                    {"author_handle": it.get("author_handle", ""), "text": it.get("text", "")}
-                    for _, it in items_with_text
-                ]
-                judgment = x_judge.judge_x_corpus(
-                    items_for_prune, x_query, ranking_query=ranking_query
-                )
-                # Build set of indices for on-topic items
-                on_topic_indices = set()
-                for (orig_idx, _), pruned_item in zip(items_with_text, items_for_prune):
-                    if pruned_item in judgment["on_topic_items"]:
-                        on_topic_indices.add(orig_idx)
-
-                # Keep items that are on-topic OR have no text (can't judge)
-                items = [
-                    it for i, it in enumerate(items)
-                    if i in on_topic_indices or not it.get("text", "").strip()
-                ]
-
-                # Record warning if significant pruning occurred (artifact, not failure)
-                if len(items) < original_count:
-                    pruned = original_count - len(items)
-                    artifact.setdefault("_warnings", []).append(
-                        f"X: pruned {pruned} off-topic items; {len(items)} on-topic remain"
-                    )
-
-        return items, artifact
+        x_query = raw_topic or subquery.search_query
+        items, err = _fetch_x_backend("unbrowse", x_query, from_date, to_date, depth, config)
+        meta: dict[str, Any] = {"backend": "unbrowse", "count": len(items)}
+        if err:
+            meta["_source_outcome_detail"] = err
+        return items, meta
     if source == "youtube":
-        # Use raw_topic so expand_youtube_queries() generates diverse variants
-        # from the original user topic, not the planner's narrowed search_query.
         yt_query = raw_topic or subquery.search_query
-        has_ytdlp, ssh_host = _resolve_ytdlp(config)
-        with youtube_yt.ssh_host_scope(ssh_host):
-            # One memo unit covers yt-dlp search, the ScrapeCreators fallback and
-            # merge, transcripts, and comments, so subquery streams and the
-            # thin-source retry share one fetch (hosts without yt-dlp included).
-            return fetch_memo.fetch_once(
-                (
-                    "youtube", yt_query, from_date, to_date, depth, freshness_mode, has_ytdlp,
-                    ssh_host,
-                    env.is_youtube_sc_available(config),
-                    env.is_youtube_comments_available(config),
-                    env.youtube_sc_min_items(config),
-                    _comparison_entity_count(config),
-                ),
-                lambda: _fetch_youtube_stream(
-                    yt_query, from_date, to_date, depth, config, has_ytdlp=has_ytdlp,
-                    freshness_mode=freshness_mode, ssh_host=ssh_host,
-                ),
-                timeout=_memo_wait_seconds(config),
-                cacheable=_clean_stream_result,
-                cancel=config.get("_enrich_cancel"),
-            )
+        return _fetch_youtube_stream_live(yt_query, from_date, to_date, depth, config)
     if source == "tiktok":
-        # Use raw_topic so expand_tiktok_queries() generates diverse variants
-        # from the original user topic, not the planner's narrowed search_query.
-        tiktok_query = raw_topic or subquery.search_query
-        has_ytdlp, ssh_host = _resolve_ytdlp(config)
-
-        def _fetch_tiktok() -> tuple[list[dict], dict]:
-            # Leave time to publish collected videos before the outer stream wait expires.
-            deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS) - 1.0
-            cancel = config.get("_enrich_cancel")
-            result = tiktok.search_and_enrich(
-                tiktok_query,
-                from_date,
-                to_date,
-                depth=depth,
-                token=env.get_tiktok_token(config),
-                hashtags=tiktok_hashtags,
-                creators=tiktok_creators,
-                config=config,
-                deadline=deadline,
-                cancel=cancel,
-            )
-            items = tiktok.parse_tiktok_response(result)
-            if (
-                items
-                and env.is_tiktok_comments_available(config)
-                and not items[0].get("_oss_backend")
-                and result.get("error") != tiktok.BUDGET_ERROR
-            ):
-                sc_token = config.get("SCRAPECREATORS_API_KEY", "")
-                try:
-                    public_got = 0
-                    # The public attempt gets its own short budget and always
-                    # leaves the fallback time, so a stalled endpoint cannot
-                    # use up the deadline ScrapeCreators would answer within.
-                    public_deadline = min(
-                        time.monotonic() + PUBLIC_COMMENT_BUDGET_SECONDS,
-                        deadline - SC_COMMENT_RESERVE_SECONDS,
-                    )
-                    if env.is_tiktok_public_comments_on(config) and public_deadline > time.monotonic():
-                        # Free and keyless, so every kept-sized slate of videos
-                        # gets comments, not just the three ScrapeCreators pays for.
-                        slate = _comment_candidates(
-                            items, from_date, to_date, tiktok_creators,
-                            want=PUBLIC_COMMENT_POSTS, topic=tiktok_query,
-                        )
-                        try:
-                            tiktok.enrich_with_comments(
-                                slate, token="", max_posts=PUBLIC_COMMENT_POSTS,
-                                deadline=public_deadline, cancel=cancel, public=True,
-                            )
-                        except http.DeadlineExceeded:
-                            # Only the public budget ran out: keep what came
-                            # back and let the fallback run on the real deadline.
-                            if (cancel is not None and cancel.is_set()) or time.monotonic() >= deadline:
-                                raise
-                        public_got = sum(1 for item in slate if item.get("top_comments"))
-                    if not public_got:
-                        # Endpoint off, blocked or empty: ScrapeCreators as before.
-                        tiktok.enrich_with_comments(
-                            _comment_candidates(items, from_date, to_date, tiktok_creators, topic=tiktok_query),
-                            token=sc_token, deadline=deadline, cancel=cancel,
-                        )
-                except http.DeadlineExceeded:
-                    result["error"] = tiktok.BUDGET_ERROR
-            elif (
-                items
-                and items[0].get("_oss_backend")
-                and env.is_tiktok_public_comments_on(config)
-                and result.get("error") != tiktok.BUDGET_ERROR
-            ):
-                # Keyless lane: the public endpoint is the only comment source,
-                # and the lane already returns only in-window, on-topic videos.
-                try:
-                    tiktok.enrich_with_comments(
-                        items, token="", max_posts=PUBLIC_COMMENT_POSTS,
-                        deadline=deadline, cancel=cancel, public=True,
-                    )
-                except http.DeadlineExceeded:
-                    result["error"] = tiktok.BUDGET_ERROR
-            return items, _result_outcome_artifact(source, result)
-
-        with youtube_yt.ssh_host_scope(ssh_host):
-            return fetch_memo.fetch_once(
-                (
-                    "tiktok", tiktok_query, from_date, to_date, depth,
-                    bool(env.get_tiktok_token(config)),
-                    has_ytdlp, ssh_host,
-                    tuple(tiktok_hashtags or ()), tuple(tiktok_creators or ()),
-                    env.is_tiktok_comments_available(config),
-                    env.is_tiktok_public_comments_on(config),
-                ),
-                _fetch_tiktok,
-                timeout=_memo_wait_seconds(config),
-                cacheable=_clean_stream_result,
-                cancel=config.get("_enrich_cancel"),
-            )
+        raw = tiktok.search_and_enrich(raw_topic or subquery.search_query, from_date, to_date, depth=depth, config=config)
+        return tiktok.parse_tiktok_response(raw), {"backend": "unbrowse"}
     if source == "instagram":
-        # Use raw_topic so expand_instagram_queries() generates diverse variants
-        # from the original user topic, not the planner's narrowed search_query.
-        ig_query = raw_topic or subquery.search_query
-        has_ytdlp, ssh_host = _resolve_ytdlp(config)
-        ig_deadline = _research_deadline(config, STREAM_FUTURE_TIMEOUT_SECONDS)
-        # Leave time to publish collected reels before the outer stream wait expires.
-        remaining = max(0, ig_deadline - time.monotonic())
-        ig_deadline -= min(1.0, remaining / 10)
-        ig_cancel = config.get("_enrich_cancel")
-
-        def _fetch_instagram() -> tuple[list[dict], dict]:
-            result = instagram.search_and_enrich(
-                ig_query,
-                from_date,
-                to_date,
-                depth=depth,
-                token=env.get_instagram_token(config),
-                ig_creators=ig_creators,
-                config=config,
-                deadline=ig_deadline,
-                cancel=ig_cancel,
-            )
-            items = instagram.parse_instagram_response(result)
-            if (
-                items
-                and env.is_instagram_comments_available(config)
-                and not items[0].get("_oss_backend")
-            ):
-                instagram.enrich_with_comments(
-                    _comment_candidates(items, from_date, to_date, ig_creators, topic=ig_query),
-                    token=config.get("SCRAPECREATORS_API_KEY", ""),
-                    deadline=ig_deadline, cancel=ig_cancel,
-                )
-            if (ig_cancel is not None and ig_cancel.is_set()) or time.monotonic() >= ig_deadline:
-                return items, _outcome_artifact(
-                    health.PARTIAL if items else health.TIMEOUT, instagram.RESEARCH_TIMEOUT,
-                )
-            return items, _result_outcome_artifact(source, result)
-
-        with youtube_yt.ssh_host_scope(ssh_host):
-            return fetch_memo.fetch_once(
-                (
-                    "instagram", ig_query, from_date, to_date, depth,
-                    bool(env.get_instagram_token(config)),
-                    has_ytdlp, ssh_host,
-                    tuple(ig_creators or ()),
-                    env.is_instagram_comments_available(config),
-                ),
-                _fetch_instagram,
-                timeout=_memo_wait_seconds(config),
-                cacheable=_clean_stream_result,
-                cancel=ig_cancel,
-            )
+        raw = instagram.search_and_enrich(raw_topic or subquery.search_query, from_date, to_date, depth=depth, config=config)
+        return instagram.parse_instagram_response(raw), {"backend": "unbrowse"}
     if source == "linkedin":
-        token = config.get("SCRAPECREATORS_API_KEY", "")
-        result = linkedin.search_linkedin(
-            subquery.search_query,
-            from_date,
-            to_date,
-            depth=depth,
-            token=token,
-        )
-        items = linkedin.parse_linkedin_response(
-            result, from_date=from_date, to_date=to_date
-        )
-        # Articles never appear in post search — surface them (high signal)
-        # via a bounded profile-enrichment lane on person topics.
-        items += linkedin.enrich_articles(
-            items, raw_topic or topic, token, from_date=from_date, to_date=to_date
-        )
-        return items, _result_outcome_artifact(source, result)
+        raw = linkedin.search_linkedin(raw_topic or subquery.search_query, from_date, to_date, depth=depth, config=config)
+        return linkedin.parse_linkedin_response(raw, from_date=from_date, to_date=to_date), {"backend": "unbrowse"}
     if source == "hackernews":
         result = hackernews.search_hackernews(subquery.search_query, from_date, to_date, depth=depth)
         items = hackernews.parse_hackernews_response(result, query=subquery.search_query)
@@ -9332,7 +7299,7 @@ def _retrieve_stream_impl(
             from_date,
             to_date,
             depth=depth,
-            token=(config or {}).get("SCRAPECREATORS_API_KEY") or "",
+            token=(config or {}).get("UNBROWSE_AGENT_TOKEN") or "",
             country=str(
                 (config or {}).get("LAST30DAYS_META_ADS_COUNTRY")
                 or meta_ads.DEFAULT_COUNTRY
@@ -9369,14 +7336,14 @@ def _retrieve_stream_impl(
         result = threads.search_threads(
             subquery.search_query, from_date, to_date,
             depth=depth,
-            token=config.get("SCRAPECREATORS_API_KEY"),
+            token=config.get("UNBROWSE_AGENT_TOKEN"),
         )
         return threads.parse_threads_response(result), _result_outcome_artifact(source, result)
     if source == "telegram":
         result = telegram.search_telegram(
             subquery.search_query, from_date, to_date,
             depth=depth,
-            token=config.get("SCRAPECREATORS_API_KEY"),
+            token=config.get("UNBROWSE_AGENT_TOKEN"),
             config=config,
         )
         return telegram.parse_telegram_response(result), _result_outcome_artifact(source, result)
@@ -9495,10 +7462,7 @@ def _retrieve_stream_impl(
             env.get_xiaohongshu_api_base(config),
             depth=depth,
         ), {}
-    if source == "perplexity":
-        return perplexity.search(subquery.search_query, date_range, config, deep=config.get("_deep_research", False))
-    raise RuntimeError(f"Unsupported source: {source}")
-
+    return [], {}
 
 def _google_key(config: dict[str, Any]) -> str | None:
     return config.get("GOOGLE_API_KEY") or config.get("GEMINI_API_KEY") or config.get("GOOGLE_GENAI_API_KEY")

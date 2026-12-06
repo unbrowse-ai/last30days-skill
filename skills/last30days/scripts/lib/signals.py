@@ -389,12 +389,12 @@ _ENGAGEMENT_LOG_REFERENCE: dict[str, float] = {
 # engagement score is comparable with votes or likes:
 #   jobs       - a constant open_roles=1 per posting
 #   meta_ads   - variant count measures the advertiser's push, not reach
-#   grounding, perplexity - web results; counts are citations, not readers
+#   grounding - web results; counts are citations, not readers
 #   stocktwits - the author's follower count dominates sparse likes/reshares
 #   telegram   - the channel's subscriber count dominates per-post views
 #   arxiv, techmeme, news_rss, dripstack, corpus - no engagement fields at all
 _NO_ENGAGEMENT_SCORE_SOURCES = frozenset({
-    "jobs", "meta_ads", "grounding", "perplexity", "stocktwits", "telegram",
+    "jobs", "meta_ads", "grounding", "stocktwits", "telegram",
     "arxiv", "techmeme", "news_rss", "dripstack", "corpus",
 })
 

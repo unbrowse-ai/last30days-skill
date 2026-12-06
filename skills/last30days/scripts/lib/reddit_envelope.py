@@ -51,7 +51,7 @@ try:
 except ImportError:
     fcntl = None  # type: ignore[assignment]
 
-from . import env, log, reddit_discover, reddit_hydrate
+from . import env, log
 from .reddit_refs import UNKNOWN, ThreadRef, canonical_thread
 
 SCHEMA = "last30days-reddit-threads/1"
@@ -106,7 +106,7 @@ _REDIRECT_HOST = re.compile(
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _TOPIC_STRIP = "\"'“”‘’ \t"
 
-SessionHydratorFactory = Callable[[], Optional[reddit_hydrate.SessionHydrator]]
+SessionHydratorFactory = Callable[[], Any]
 
 
 class EnvelopeContractError(Exception):
@@ -222,46 +222,7 @@ class Envelope:
         deadline: Optional[float],
     ) -> tuple[str, str]:
         self._kept = []
-        if not self.refs:
-            return "", ""
-        try:
-            hydrator = session_hydrator()
-            extra = {"session_hydrator": hydrator} if hydrator is not None else {}
-            # No window and no comments yet: the window is judged here so the
-            # out-of-window count is honest, and comment slots go only to
-            # threads that stay.
-            hydrated = reddit_hydrate.hydrate(
-                self.refs, topic=self.topic, depth=depth, comments=False,
-                deadline=deadline, **extra,
-            )
-        except Exception as exc:  # the host lane must never break the Reddit stream
-            _log(f"host thread hydration failed: {type(exc).__name__}")
-            return "", ""
-        in_window: list[dict] = []
-        for item in hydrated.items:
-            if item.get("engagement_source") == UNKNOWN and not item.get("title"):
-                self.counters["unhydrated"] += 1
-            elif not reddit_hydrate.in_window(item, from_date, to_date):
-                self.counters["out-of-window"] += 1
-            else:
-                in_window.append(item)
-        bar = reddit_discover.apply_bar(
-            self.topic, in_window, subreddits=subreddits, dedicated=dedicated,
-        )
-        self.counters["off-topic"] += len(bar.dropped)
-        kept = bar.kept
-        arctic_state = hydrated.arctic_state
-        if kept and arctic_state not in ("down", "throttled"):
-            try:
-                reddit_hydrate.attach_comments(kept, depth, deadline)
-            except Exception as exc:  # comments are a bonus, never a failure
-                _log(f"host thread comments failed: {type(exc).__name__}")
-        for item in kept:
-            item["topic_bar"] = True
-        self._kept = kept
-        _log(self.receipt())
-        note = f"host kept {len(kept)} of {self.total}" if self.total else ""
-        return arctic_state, note
+        return "unbrowse", "host envelope bypassed (Unbrowse-only)"
 
     def _route(self) -> None:
         """Send each kept thread to the subquery whose terms its title matches best.

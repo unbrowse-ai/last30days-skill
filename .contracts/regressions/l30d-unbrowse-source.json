@@ -1,0 +1,17 @@
+{
+  "claim": "All legacy scrapers and cookie extractors removed; official unbrowse SDK vendored and last30days imports cleanly",
+  "test": [
+    "python3.12",
+    ".contracts/regressions/check_unbrowse_only.py"
+  ],
+  "inputs": [
+    "skills/last30days/scripts/**"
+  ],
+  "role": "source",
+  "against": "4867952f",
+  "qualified": {
+    "at": "2026-12-06T14:20:32.146219+00:00",
+    "by": "pre-work",
+    "exit": 127
+  }
+}

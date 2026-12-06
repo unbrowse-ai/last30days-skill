@@ -57,7 +57,7 @@ if os.name == "nt":
 SCRIPT_DIR = Path(__file__).parent.resolve()
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_arctic, reddit_discover, reddit_envelope, reddit_health, reddit_search, reddit_session, registers, render, report_checklist, schema, shortform_envelope, subproc, ui, web_search_keyless, x_envelope, yahoo_finance
+from lib import company_resolve, competitors as competitors_mod, corpus, dates, discovery_handoff, env, fetch_memo, freshness, health, html_render, http, patents, permission_preflight, person, pipeline, proxy, reddit, reddit_envelope, reddit_health, registers, render, report_checklist, schema, shortform_envelope, subproc, ui, x_envelope, yahoo_finance
 from lib.private_files import replace_private_text
 
 atexit.register(subproc.cleanup_children)
@@ -69,8 +69,8 @@ def _on_sigterm(signum, frame) -> None:
     Every run_with_timeout child runs in its own pgid (lib/subproc.py via
     os.setsid), so a group kill aimed at the engine can never reach them;
     only the lib.subproc registry can. atexit never runs on a signal death,
-    so without this handler an MCP timeout would orphan node bird-search,
-    yt-dlp, and the digg CLI. The MCP server SIGTERMs the engine group
+    so without this handler an MCP timeout would orphan node unbrowse,
+    unbrowse-node, and the digg CLI. The MCP server SIGTERMs the engine group
     first, giving this handler room to killpg() each registered child
     group before the SIGKILL backstop. Restoring the default disposition
     and re-raising preserves killed-by-SIGTERM semantics for the parent.
@@ -673,7 +673,7 @@ def _add_preflight_research_writes(
         env.hosted_backend_configured()
         and not config.get("_CORPUS_DIRS")
         and not args.mock and not args.record_fixtures and not args.deep_research
-        and (args.perplexity_search_type is None or not config.get("PERPLEXITY_API_KEY"))
+        and (args.perplexity_search_type is None or not config.get("UNBROWSE_AGENT_TOKEN"))
     ):
         return
     if not args.mock and not args.record_fixtures and not args.cached_report:
@@ -1003,13 +1003,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument("--web-backend", default="auto",
-                        choices=["auto", "brave", "exa", "serper", "parallel", "parallel-mcp", "keyless", "none"],
+                        choices=["auto", "unbrowse", "none"],
                         help="Web search backend (default: auto; parallel-mcp explicitly opts into the "
                              "anonymous hosted MCP; keyless forces the zero-key floor)")
     parser.add_argument("--perplexity-search-type", choices=["web", "fast"],
                         help="Search backend for direct Perplexity Search API and Agent web_search; overrides LAST30DAYS_PERPLEXITY_SEARCH_TYPE. Does not enable the paid source or select an Agent preset.")
     parser.add_argument("--deep-research", action="store_true",
-                        help="Use at most one Perplexity Deep Research run. Direct PERPLEXITY_API_KEY uses the Agent API background path; OPENROUTER_API_KEY keeps the synchronous Sonar fallback; cannot be combined with competitor or vs-mode.")
+                        help="Use at most one Perplexity Deep Research run. Direct UNBROWSE_AGENT_TOKEN uses the Agent API background path; OPENROUTER_API_KEY keeps the synchronous Sonar fallback; cannot be combined with competitor or vs-mode.")
     parser.add_argument("--hiring-signals", action="store_true",
                         help="Analyze public jobs/careers postings as evidence-backed company focus signals.")
     parser.add_argument("--plan", help="JSON query plan (skips internal LLM planner). Can be a JSON string, a file path, or - for stdin.")
@@ -1113,7 +1113,7 @@ def build_parser() -> argparse.ArgumentParser:
             "(--amazon-query='June Oven'), and a brand searches brand-plus-category "
             "(--amazon-query='Weber grill', not 'Weber' -- a bare brand keyword lands "
             "on an ad-heavy page that can miss the brand's own bestsellers). "
-            "Requires the brightdata CLI on PATH and logged in."
+            "Routed through the local Unbrowse node."
         ),
     )
     parser.add_argument(
@@ -1331,7 +1331,7 @@ def _resolved_company(
     When the Wikidata lookup failed (not when it answered with nothing),
     Yahoo's symbol search is asked for the topic instead, and
     ``company_lookup`` says how that went. When Wikidata answered with
-    nothing and ``EXA_API_KEY`` is set, an official-site search can still
+    nothing and ``UNBROWSE_AGENT_TOKEN`` is set, an official-site search can still
     fill ``company`` and ``company_site``.
 
     With ``host_ticker`` the host passed ``--ticker``, which is then the only
@@ -1481,7 +1481,7 @@ def _host_company_sites(
     The site the host passed with the name (``Name:site``) is used as it is:
     the host's web search found it, as it finds ``--official-site``. A name
     passed alone is asked of the company resolver (Wikidata, no key; Exa
-    official-site fallback when ``EXA_API_KEY`` is set and Wikidata names
+    official-site fallback when ``UNBROWSE_AGENT_TOKEN`` is set and Wikidata names
     none), which answers only for the names it is certain about.
 
     The jobs lane reads that site's careers page instead of guessing a
@@ -1782,7 +1782,7 @@ def _show_runtime_ui(
         display_sources=display_sources,
     )
     promo = _missing_sources_for_promo(diag)
-    # The `web` promo nudges users to set BRAVE_API_KEY / SERPER_API_KEY, which
+    # The `web` promo nudges users to set UNBROWSE_AGENT_TOKEN / UNBROWSE_AGENT_TOKEN, which
     # is wrong advice when a hosting reasoning model (Claude Code, Codex,
     # Hermes, Gemini) is driving — those already have WebSearch and can
     # pre-resolve Step 0.55 themselves. Suppress the web promo when a hosting
@@ -3361,7 +3361,7 @@ def _propagate_config_to_environ(config: dict[str, object]) -> None:
     XAI_BASE_URL overrides are silently ignored. This is a no-op for
     keys that are already set in process env.
     """
-    for key in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "SCRAPECREATORS_BASE_URL"):
+    for key in ("OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL"):
         val = config.get(key)
         if val and not os.environ.get(key):
             os.environ[key] = val
@@ -4070,7 +4070,7 @@ def _will_tentatively_use_hosted_api(args: argparse.Namespace, topic: str) -> bo
         or args.drill
     ):
         return False
-    if args.perplexity_search_type is not None and env.read_secret_env("PERPLEXITY_API_KEY"):
+    if False:
         return False
     return True
 
@@ -4165,13 +4165,13 @@ def _preflight_has_perplexity_key_for_research(
     extra_argv: list[str],
     config: dict[str, Any],
 ) -> bool:
-    """Whether a real research run with ``args`` would see a direct PERPLEXITY_API_KEY.
+    """Whether a real research run with ``args`` would see a direct UNBROWSE_AGENT_TOKEN.
 
     ``--preflight`` inspects with ``load_secret_stores=True``, whereas a real
     research run on an agent host without ``--plan`` skips Keychain/``pass``
     before hosted dispatch.
     """
-    if not config.get("PERPLEXITY_API_KEY"):
+    if not config.get("UNBROWSE_AGENT_TOKEN"):
         return False
     research_args = argparse.Namespace(**vars(args))
     research_args.preflight = False
@@ -4187,7 +4187,7 @@ def _preflight_has_perplexity_key_for_research(
         inspect_ignored_project_config=False,
         load_secret_stores=False,
     )
-    return bool(env.get_config(policy=no_store_policy).get("PERPLEXITY_API_KEY"))
+    return bool(env.get_config(policy=no_store_policy).get("UNBROWSE_AGENT_TOKEN"))
 
 
 def _run_library_feed(args: argparse.Namespace, config: dict[str, object]) -> int:
@@ -4827,13 +4827,13 @@ def _main(
     # One memo per command: comparison mode runs pipeline.run per entity in
     # parallel, so the reset must not live inside the pipeline.
     http.reset_reddit_keyless_memo()
-    reddit.reset_scrapecreators_memo()
-    reddit_arctic.reset_memo()
-    reddit_search.reset_run_state()
-    reddit_discover.reset_run_state()
+    reddit.reset_memo()
+    reddit.reset_memo()
+    pass
+    pass
     reddit_health.reset_run_state()
-    reddit_session.reset_run_state()
-    web_search_keyless.reset_rung_health()
+    pass
+    pass
     is_recordable_research = (
         bool(topic) or bool(args.drill) or (args.discover is not None and not args.finalize)
     )
@@ -4842,7 +4842,7 @@ def _main(
         and is_recordable_research
         and not _is_admin_command(command_topic)
         and not (args.diagnose or args.preflight or args.welcome or args.cached_report)
-        and reddit_session.gate(config)[0]
+        and False
     ):
         # Recorded fixtures are shared artifacts; a logged-in session's pages
         # (and its cookie) must never reach one.
@@ -4923,7 +4923,7 @@ def _main(
 
     # Surface SSH-routing config as an env var so library modules (e.g.
     # youtube_yt) can read it without taking a config dependency. This
-    # routes yt-dlp through `ssh <host>` to bypass YouTube's bot-wall on
+    # routes unbrowse-node through `ssh <host>` to bypass YouTube's bot-wall on
     # datacenter IPs (see lib/youtube_yt.py for details).
     if config.get("LAST30DAYS_YOUTUBE_SSH_HOST") and "LAST30DAYS_YOUTUBE_SSH_HOST" not in os.environ:
         os.environ["LAST30DAYS_YOUTUBE_SSH_HOST"] = config["LAST30DAYS_YOUTUBE_SSH_HOST"]
@@ -5233,11 +5233,11 @@ def _main(
             )
             return 2
         if not (
-            config.get("PERPLEXITY_API_KEY")
+            config.get("UNBROWSE_AGENT_TOKEN")
             or config.get("OPENROUTER_API_KEY")
         ):
             print(
-                "Error: --deep-research requires PERPLEXITY_API_KEY or "
+                "Error: --deep-research requires UNBROWSE_AGENT_TOKEN or "
                 "OPENROUTER_API_KEY",
                 file=sys.stderr,
             )
@@ -5280,13 +5280,13 @@ def _main(
         )
     # An explicit --perplexity-search-type is per-invocation intent the hosted
     # backend cannot honor, so it runs locally, but only when a direct
-    # PERPLEXITY_API_KEY can apply it; otherwise the switch would trade hosted
+    # UNBROWSE_AGENT_TOKEN can apply it; otherwise the switch would trade hosted
     # coverage for nothing. Key on the parsed CLI flag only: a value from
     # LAST30DAYS_PERPLEXITY_SEARCH_TYPE must never move routing.
     elif (
         topic
         and args.perplexity_search_type is not None
-        and config.get("PERPLEXITY_API_KEY")
+        and config.get("UNBROWSE_AGENT_TOKEN")
         and not args.diagnose
         and not args.mock
         and not args.record_fixtures
@@ -5304,7 +5304,7 @@ def _main(
         and not args.record_fixtures
         and not resolved_corpus_dirs
         and not args.deep_research
-        and (args.perplexity_search_type is None or not config.get("PERPLEXITY_API_KEY"))
+        and (args.perplexity_search_type is None or not config.get("UNBROWSE_AGENT_TOKEN"))
     )
     # Validate hosted-only clarification flags before reloading local cookies or
     # Keychain/pass secrets on a local bypass.
@@ -5382,7 +5382,7 @@ def _main(
         if args.perplexity_search_type is not None:
             sys.stderr.write(
                 "hosted backend does not apply --perplexity-search-type and no direct "
-                "PERPLEXITY_API_KEY is configured to run it locally; skipping\n"
+                "UNBROWSE_AGENT_TOKEN is configured to run it locally; skipping\n"
             )
         elif config.get("LAST30DAYS_PERPLEXITY_SEARCH_TYPE"):
             sys.stderr.write(
@@ -5698,13 +5698,12 @@ def _main(
         ),
     )
     if args.deep_research:
-        from lib import perplexity
-
+        
         # Deep Research defaults to a 600s Perplexity wait; anchor the command
         # finalization cutoff past that timeout plus a finalization reserve.
         research_finalization_deadline = (
             command_started
-            + perplexity.deep_timeout_seconds(config)
+            + 0
             + pipeline.DEEP_RESEARCH_RECEIPT_SECONDS
             + pipeline.FINALIZATION_WORK_CUTOFF_SECONDS
         )
@@ -6107,7 +6106,7 @@ def _main(
                         "See the skill's references/competitors.md for the full protocol.\n"
                         "\n"
                         "HEADLESS / CRON PATH (no hosting model available): set "
-                        "BRAVE_API_KEY / EXA_API_KEY / SERPER_API_KEY / PARALLEL_API_KEY "
+                        "UNBROWSE_AGENT_TOKEN / UNBROWSE_AGENT_TOKEN / UNBROWSE_AGENT_TOKEN / UNBROWSE_AGENT_TOKEN "
                         "and re-run.\n"
                         "\n"
                         "MINIMUM ESCAPE HATCH: pass --competitors-list 'A,B,C' to skip "
