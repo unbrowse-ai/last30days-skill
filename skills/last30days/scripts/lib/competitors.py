@@ -290,7 +290,7 @@ def discover_competitors(
 ) -> list[str]:
     """Discover `count` peer entities for `topic` via web search.
 
-    When ``EXA_API_KEY`` is set and the topic is a resolved company, Exa's
+    When ``UNBROWSE_NODE`` is set and the topic is a resolved company, Exa's
     ``company`` category runs first even if Brave (or another backend) is
     the general web search. Artist and person topics keep keyword SERP
     mining only. Keyword SERPs fill any remaining slots and are the only
@@ -300,7 +300,7 @@ def discover_competitors(
         topic: The primary research topic.
         count: Desired number of competitor entities (1..N).
         config: Runtime config dict — expects the same shape as the engine
-            config (BRAVE_API_KEY / EXA_API_KEY / SERPER_API_KEY / etc.).
+            config (UNBROWSE_NODE).
         lookback_days: Date range for freshness. Defaults to 30.
         is_company: True when company resolution (or a host company
             signal) already established this topic as a company. False

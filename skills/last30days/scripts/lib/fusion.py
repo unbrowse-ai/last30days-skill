@@ -494,7 +494,7 @@ def _reddit_score_key(score: object, source: str | None) -> tuple[int, float]:
         return (3, float(score)) if numeric else (0, 0.0)
     if not source:
         # Unlabeled copy: a non-zero number is treated as live (matching
-        # reddit_hydrate._effective_score_rank); placeholder 0 or None is unmeasured.
+        # effective score rank); placeholder 0 or None is unmeasured.
         return (3, float(score)) if (numeric and score != 0) else (0, 0.0)
     return (reddit_refs.score_rank(source), float(score)) if numeric else (0, 0.0)
 

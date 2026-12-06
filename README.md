@@ -1,4 +1,6 @@
-# /last30days
+# /last30days (Unbrowse-Only Fork)
+
+> **Unbrowse-only:** This fork removes all paid third-party scraping/search APIs (ScrapeCreators, Bright Data, Serper, Brave, Exa, Parallel, Perplexity, Xquik, Deepline, Apify), `yt-dlp`, vendored `bird-search`, and local browser-cookie extractors. All live web and social retrieval flows through a local **Unbrowse** node (`UNBROWSE_NODE`, default `http://127.0.0.1:7788`, optional `UNBROWSE_AGENT_TOKEN`) via the vendored zero-dependency official `unbrowse` Python SDK (`skills/last30days/scripts/lib/unbrowse/`).
 
 English | [Français](README.fr.md) | [Deutsch](README.de.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [Türkçe](README.tr.md) | [Tiếng Việt](README.vi.md) | [Русский](README.ru.md) | [Українська](README.uk.md)
 

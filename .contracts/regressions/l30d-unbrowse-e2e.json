@@ -1,0 +1,17 @@
+{
+  "claim": "last30days CLI --diagnose and live multi-source search succeed via local unbrowse-node (127.0.0.1:7788)",
+  "test": [
+    "python3.12",
+    ".contracts/regressions/check_live_e2e.py"
+  ],
+  "on": [
+    "contract.tick"
+  ],
+  "role": "execution",
+  "against": "4867952f",
+  "qualified": {
+    "at": "2026-12-06T14:20:32.551553+00:00",
+    "by": "pre-work",
+    "exit": 127
+  }
+}

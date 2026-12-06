@@ -111,7 +111,7 @@ def normalize_source_items(
         "telegram": lambda s, i, idx, fd, td: _normalize_microblog(
             s, i, idx, fd, td, "TG", "Telegram post"
         ),
-        "xquik": _normalize_x,
+        "unbrowse_x": _normalize_x,
         "pinterest": _normalize_pinterest,
         "polymarket": _normalize_polymarket,
         "digg": _normalize_digg,
@@ -124,7 +124,7 @@ def normalize_source_items(
         "grounding": _normalize_grounding,
         "xiaohongshu": _normalize_grounding,
         "github": _normalize_github,
-        "perplexity": _normalize_grounding,
+        "unbrowse": _normalize_grounding,
         "jobs": _normalize_jobs,
         "linkedin": _normalize_linkedin,
         "linkedin_profile": _normalize_linkedin_profile,

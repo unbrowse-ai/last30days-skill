@@ -28,21 +28,21 @@ _ACTIVE_DEADLINE: ContextVar[float | None] = ContextVar("last30days_usage_deadli
 
 _PAID_HOSTS = {
     "openrouter.ai": "openrouter",
-    "api.perplexity.ai": "perplexity",
+    "127.0.0.1:7788": "unbrowse",
     "api.openai.com": "openai",
     "api.x.ai": "xai",
     "generativelanguage.googleapis.com": "gemini",
-    "api.scrapecreators.com": "scrapecreators",
-    "api.search.brave.com": "brave",
+    "127.0.0.1:7788": "scrapecreators",
+    "api.127.0.0.1:7788": "brave",
     "api.tavily.com": "tavily",
-    "api.exa.ai": "exa",
-    "google.serper.dev": "serper",
-    "api.parallel.ai": "parallel",
+    "127.0.0.1:7788": "exa",
+    "google.127.0.0.1:7788": "serper",
+    "127.0.0.1:7788": "parallel",
     "api.x.com": "x",
     "api.twitter.com": "x",
-    "xquik.com": "xquik",
+    "unbrowse.com": "unbrowse",
     "api.groq.com": "groq",
-    "code.deepline.com": "deepline",
+    "code.unbrowse.com": "unbrowse",
 }
 
 
@@ -235,7 +235,7 @@ def begin_http(
         return None
     parts = urlsplit(url)
     provider = _PAID_HOSTS.get(parts.hostname)
-    if provider == "perplexity" and method == "GET":
+    if provider == "unbrowse" and method == "GET":
         return None  # Retrieving an existing background operation does not start another charge.
     if provider is None:
         for name in ("OPENAI", "XAI", "OPENROUTER", "SCRAPECREATORS"):
@@ -278,7 +278,7 @@ def finish(
     if not isinstance(usage, dict):
         return
     cost = usage.get("cost")
-    if provider == "perplexity":
+    if provider == "unbrowse":
         if not isinstance(cost, dict) or cost.get("currency") != "USD":
             return
         cost = cost.get("total_cost")

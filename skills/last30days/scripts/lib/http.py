@@ -1714,7 +1714,7 @@ def request(
     # A provider key bound for a plaintext loopback endpoint must not ride the
     # ambient HTTP proxy. CONFIGURATION.md promises loopback provider overrides
     # bypass proxy settings for the request, "keeping the token on the local
-    # connection" - `SCRAPECREATORS_BASE_URL` carries its key in `X-api-key`, not
+    # connection" - `UNBROWSE_NODE` carries its key in `X-api-key`, not
     # `Authorization`, so it needs the same rule as the bearer-based providers.
     # Keyed on the credential header, not the URL alone: ordinary loopback
     # traffic keeps whatever proxy route it was configured with.
@@ -2747,7 +2747,7 @@ def reddit_keyless_get_text_retry_429(
 
 # --- Logged-in Reddit session transport ----------------------------------
 #
-# The opt-in session (lib/reddit_session.py) is kept apart from the keyless
+# The opt-in session (lib/unbrowse_client.py) is kept apart from the keyless
 # family: its own limiter (so a keyless stampede never spends the account's
 # pacing, and the reverse), and its own memo, so a page fetched with the
 # cookie is never served to a logged-out caller and a logged-out page never

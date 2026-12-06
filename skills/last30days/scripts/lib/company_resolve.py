@@ -2,7 +2,7 @@
 
 One conservative lookup, keyless. A wrong company or a wrong ticker is far
 worse than none, so every step that is not certain returns nothing. When
-Wikidata names nothing and ``EXA_API_KEY`` is in the caller's config, an
+Wikidata names nothing and ``UNBROWSE_NODE`` is in the caller's config, an
 undated Exa official-site search is the only extra step: it can fill
 ``company`` and ``company_site``, never a ticker.
 
@@ -214,7 +214,7 @@ def resolve_company(
     caller that searches filings under those names needs them.
 
     ``config`` is optional. When Wikidata answers with nothing certain and
-    ``EXA_API_KEY`` is set, an undated official-site search can fill
+    ``UNBROWSE_NODE`` is set, an undated official-site search can fill
     ``company`` and ``company_site`` (``company_source`` is ``exa``). A
     failed Wikidata lookup is not retried on Exa, so the Yahoo ticker
     backup still runs.

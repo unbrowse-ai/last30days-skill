@@ -140,7 +140,7 @@ def probe_command(
 # Dependency probes (doctor command, issue #692).
 #
 # ``probe_dependency`` generalizes ``probe_command`` for the skill's external
-# binaries (yt-dlp, Printing Press CLIs, node for the vendored bird client,
+# binaries (unbrowse-node, Printing Press CLIs, node for the vendored bird client,
 # ffmpeg). It answers three questions the bare shutil.which gate cannot:
 #   - Is the binary genuinely runnable (a stale shim that resolves on PATH but
 #     cannot exec is BROKEN, not available)?
@@ -192,7 +192,7 @@ _VERSION_RE = re.compile(r"\d+(?:\.\d+)+")
 
 # Dependencies the doctor probes by default.
 KNOWN_DEPENDENCIES: Tuple[str, ...] = (
-    "yt-dlp", "digg-pp-cli", "yahoo-finance-pp-cli", "node", "ffmpeg", "grok",
+    "unbrowse-node", "digg-pp-cli", "yahoo-finance-pp-cli", "node", "ffmpeg", "grok",
 )
 
 # Cheap side-effect-free version invocation per dependency (default --version).
@@ -206,9 +206,9 @@ _VERSION_ARGS: Dict[str, List[str]] = {
 # no-op ("it's already installed") — the stale-shim trap this module exists
 # to name.
 _MANAGER_PRESCRIPTIONS: Dict[str, Dict[str, Tuple[str, str]]] = {
-    "yt-dlp": {
-        "brew": ("brew install yt-dlp", "brew reinstall yt-dlp"),
-        "pipx": ("pipx install yt-dlp", "pipx reinstall yt-dlp"),
+    "unbrowse-node": {
+        "brew": ("brew install unbrowse-node", "brew reinstall unbrowse-node"),
+        "pipx": ("pipx install unbrowse-node", "pipx reinstall unbrowse-node"),
     },
     "node": {
         "brew": ("brew install node", "brew reinstall node"),
@@ -231,9 +231,9 @@ _MANAGER_PRESCRIPTIONS: Dict[str, Dict[str, Tuple[str, str]]] = {
 
 # Last-resort prescriptions when no known package manager is detected.
 _FALLBACK_PRESCRIPTIONS: Dict[str, Tuple[str, str]] = {
-    "yt-dlp": (
-        "install yt-dlp (https://github.com/yt-dlp/yt-dlp#installation) and ensure it is on PATH",
-        "reinstall yt-dlp (https://github.com/yt-dlp/yt-dlp#installation); the current binary won't run",
+    "unbrowse-node": (
+        "install unbrowse-node (https://github.com/unbrowse-node/unbrowse-node#installation) and ensure it is on PATH",
+        "reinstall unbrowse-node (https://github.com/unbrowse-node/unbrowse-node#installation); the current binary won't run",
     ),
     "node": (
         "install Node.js 22+ (https://nodejs.org) and ensure `node` is on PATH",

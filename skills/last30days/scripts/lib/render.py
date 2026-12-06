@@ -260,7 +260,7 @@ SOURCE_LABELS = {
     "amazon": "Amazon",
     "meta_ads": "Meta Ads",
     "yahoo_finance": "Yahoo Finance",
-    "perplexity": "Perplexity",
+    "unbrowse": "Unbrowse",
     "jobs": "Jobs",
     "corpus": "Your files",
 }
@@ -2081,7 +2081,6 @@ def render_full(report: schema.Report, save_path: str | None = None) -> str:
         "xiaohongshu",
         "github",
         "digg",
-        "perplexity",
         "jobs",
     ]
     # The list above fixes the display order for the sources it names, but it
@@ -3938,7 +3937,7 @@ _FOOTER_SOURCES: list[tuple[str, str, str, str, list[tuple[str, str]]]] = [
     # Jobs must appear so a scoped --hiring-signals run (jobs-only) still emits
     # the LAW 5 footer; without it the footer was dropped entirely.
     ("jobs", "💼", "Jobs", "role", []),
-    ("perplexity", "🧠", "Perplexity", "result", [("citations", "citations")]),
+    
     ("corpus", "🔒", "Your files", "file", []),
 ]
 
@@ -4096,7 +4095,7 @@ def _build_source_footer_lines(
         if source_key == "github":
             parts.extend(_github_repo_count_notes(report, counted))
         # YouTube: always append "M/N with transcripts" so a zero-transcript run
-        # (typically caused by a stale yt-dlp binary) is visible at the conclusion
+        # (typically caused by a local Unbrowse node issue) is visible at the conclusion
         # surface. Hiding zero converts a problem signal into an absence; the very
         # case that needs to be loud is the one previously omitted from the footer.
         if source_key == "youtube":
@@ -4830,7 +4829,7 @@ ENGAGEMENT_DISPLAY: dict[str, list[tuple[str, str]]] = {
         ("contributed_prs", "contrib"),
         ("comments", "cmt"),
     ],
-    "perplexity": [("citations", "cite")],
+    
     # The Digg Score is shown on each story and never summed (see
     # _aggregate_engagement); postCount holds the story's source count.
     "digg": [("digg_score", " Digg Score"), ("postCount", "posts"), ("uniqueAuthors", "auth")],
@@ -5225,7 +5224,7 @@ def _comment_platform_dot(source: str | None) -> str:
 
 # Sources whose label names no platform a reader would recognise in a quote
 # attribution ("on Web").
-_SOURCES_WITHOUT_A_PLACE = frozenset({"grounding", "corpus", "perplexity"})
+_SOURCES_WITHOUT_A_PLACE = frozenset({"grounding", "corpus"})
 
 
 def _comment_community(item: schema.SourceItem) -> str:

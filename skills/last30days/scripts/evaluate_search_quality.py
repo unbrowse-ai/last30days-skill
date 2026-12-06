@@ -55,7 +55,7 @@ EVAL_CREDENTIAL_ENV_KEYS = (
     "GOOGLE_GENAI_API_KEY",
     "OPENAI_API_KEY",
     "XAI_API_KEY",
-    "SCRAPECREATORS_API_KEY",
+    "UNBROWSE_AGENT_TOKEN",
     "BSKY_HANDLE",
     "BSKY_APP_PASSWORD",
     "TRUTHSOCIAL_TOKEN",
@@ -331,7 +331,7 @@ def create_eval_env(load_credentials: bool = True) -> dict[str, str]:
 # comparable across machines and users: no ScrapeCreators key, no Keychain
 # key, no logged-in Reddit session (its consent off and every browser read
 # vetoed), and no host --reddit-threads envelope.
-REDDIT_COVERAGE_DROPPED_ENV = ("SCRAPECREATORS_API_KEY", "REDDIT_SESSION_COOKIE")
+REDDIT_COVERAGE_DROPPED_ENV = ("UNBROWSE_AGENT_TOKEN", "REDDIT_SESSION_COOKIE")
 REDDIT_COVERAGE_ENV = {
     "REDDIT_BROWSER_CONSENT": "false",
     "FROM_BROWSER": "off",

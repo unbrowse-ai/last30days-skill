@@ -53,3 +53,6 @@ docs/brainstorms/
 /work
 /print
 .worktrees
+
+# Local /drive contract run logs
+.contract-runs/
